@@ -325,6 +325,22 @@ enum EvalCommands {
         #[arg(long, default_value = "evals")]
         dir: std::path::PathBuf,
     },
+    /// The retrieval eval: keyword, meaning and hybrid recall over a fixed
+    /// corpus, from recorded embeddings (no model needed).
+    Recall {
+        /// Re-record the embeddings through the configured Ollama model
+        #[arg(long)]
+        record: bool,
+        /// Score hybrid recall at floors 0.30 to 0.80, to choose one
+        #[arg(long)]
+        sweep: bool,
+        /// The relevance floor (default: the shipped `[memory] semantic_floor`)
+        #[arg(long)]
+        floor: Option<f32>,
+        /// Directory holding recall/ and results/
+        #[arg(long, default_value = "evals")]
+        dir: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -581,6 +597,18 @@ async fn main() -> anyhow::Result<()> {
             ..
         } => {
             return eval::diff(&dir.join("results"), old.as_deref(), new.as_deref());
+        }
+        Commands::Eval {
+            action:
+                Some(EvalCommands::Recall {
+                    record,
+                    sweep,
+                    floor,
+                    dir,
+                }),
+            ..
+        } => {
+            return eval::recall(&dir, record, sweep, floor).await;
         }
         Commands::Eval {
             action: None,

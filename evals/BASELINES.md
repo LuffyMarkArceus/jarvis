@@ -326,3 +326,41 @@ before).
 Live, the five questions of session 1fbc67ad on qwen with SearXNG: each
 answered from a page read that day (24/7 Wall St., Yahoo Finance), 90-135 s a
 turn.
+
+## 2026-12-08, the retrieval eval (Phase 8a)
+
+`jarvis eval recall`: 168 synthetic messages in 81 conversations, 36 queries
+(8 with no relevant message), many near-misses that share a word but not the
+meaning ("car park", "miso soup", "PR #24", "ICE-7"). Embeddings from
+nomic-embed-text, recorded in `evals/recall/embeddings.json` so CI needs no
+model. Recall returns up to 3 messages.
+
+| Method (floor 0.63) | Hit rate | Pollution | Empty correct |
+| --- | --- | --- | --- |
+| keyword (today's recall) | 71.4% | 67.1% | 0.0% |
+| meaning only | 78.6% | 41.2% | 62.5% |
+| **hybrid** | **78.6%** | **41.2%** | **62.5%** |
+
+On this corpus hybrid returns the same messages as meaning-only; keyword
+evidence only reorders them (9 queries put the keyword match first). The
+identifier exception never changed a result here, so the corpus does not yet
+test it: an identifier whose meaning score falls below the floor. Kept because
+the unit test `an_identifier_match_survives_the_floor` pins the case.
+
+The floor sweep (hybrid):
+
+| Floor | Hit | Pollution | Empty correct | "Google stock" query returns |
+| --- | --- | --- | --- | --- |
+| 0.50 | 96.4% | 64.2% | 0.0% | the Rust 1.54 answer, among others |
+| 0.60 | 92.9% | 54.5% | 25.0% | the Rust answer, still |
+| 0.62 | 85.7% | 49.2% | 37.5% | the pantry stock list (a listed near-miss) |
+| **0.63** | **78.6%** | **41.2%** | **62.5%** | a definition of a stock exchange |
+| 0.65 | 71.4% | 38.6% | 62.5% | the same |
+| 0.70 | 60.7% | 16.0% | 100.0% | nothing |
+
+**Shipped floor: 0.63**, the highest hit rate at which the real-failure query
+(2026-11-26) returns nothing its query lists as a near-miss. 0.62 had a higher
+hit rate but returned the pantry list. Pollution stays high in absolute terms
+because recall returns up to 3 messages and most queries have one right answer.
+The floor sits close to a cliff (0.61 still returns the Rust answer), so it is
+pinned by `core/tests/recall_eval.rs` in CI.

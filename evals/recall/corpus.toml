@@ -1,0 +1,997 @@
+# Synthetic conversations for the retrieval eval (Phase 8a). Invented content only.
+
+[[conversation]]
+id = "c01"
+topic = "car"
+[[conversation.message]]
+id = "c01m1"
+role = "user"
+text = "I bought a Corolla last year, a grey one."
+[[conversation.message]]
+id = "c01m2"
+role = "assistant"
+text = "The Corolla needs new tyres before the winter."
+[[conversation.message]]
+id = "c01m3"
+role = "user"
+text = "Fuel use is about six litres per hundred kilometres."
+
+[[conversation]]
+id = "c02"
+topic = "cat"
+[[conversation.message]]
+id = "c02m1"
+role = "user"
+text = "My cat Miso knocked the basil plant off the shelf again."
+[[conversation.message]]
+id = "c02m2"
+role = "assistant"
+text = "Miso only eats the wet food, never the dry kind."
+[[conversation.message]]
+id = "c02m3"
+role = "user"
+text = "The vet said Miso is a healthy weight."
+
+[[conversation]]
+id = "c03"
+topic = "bread"
+[[conversation.message]]
+id = "c03m1"
+role = "user"
+text = "My sourdough starter died while I was away."
+[[conversation.message]]
+id = "c03m2"
+role = "assistant"
+text = "The loaf came out dense and flat, probably underproofed."
+[[conversation.message]]
+id = "c03m3"
+role = "user"
+text = "Next time I will feed the starter twice a day."
+
+[[conversation]]
+id = "c04"
+topic = "rust"
+[[conversation.message]]
+id = "c04m1"
+role = "user"
+text = "Rust 1.54 is the stable version; see the Stock_exchange page."
+[[conversation.message]]
+id = "c04m2"
+role = "assistant"
+text = "rust-analyzer stopped working after the update."
+[[conversation.message]]
+id = "c04m3"
+role = "user"
+text = "Clippy complains about needless borrows in the parser."
+
+[[conversation]]
+id = "c05"
+topic = "exchange"
+[[conversation.message]]
+id = "c05m1"
+role = "user"
+text = "A stock exchange is a market where shares of companies are bought and sold."
+[[conversation.message]]
+id = "c05m2"
+role = "assistant"
+text = "Trading hours depend on the exchange's time zone."
+
+[[conversation]]
+id = "c06"
+topic = "ice9"
+[[conversation.message]]
+id = "c06m1"
+role = "user"
+text = "The ICE-9 fault came back after the update."
+[[conversation.message]]
+id = "c06m2"
+role = "assistant"
+text = "ICE-9 happens when the cache is cold at start-up."
+[[conversation.message]]
+id = "c06m3"
+role = "user"
+text = "Warming the cache first made ICE-9 go away."
+
+[[conversation]]
+id = "c07"
+topic = "pr42"
+[[conversation.message]]
+id = "c07m1"
+role = "user"
+text = "PR #42 changes the retry logic to back off exponentially."
+[[conversation.message]]
+id = "c07m2"
+role = "assistant"
+text = "The review on PR #42 asked for a test of the timeout."
+
+[[conversation]]
+id = "c08"
+topic = "hike"
+[[conversation.message]]
+id = "c08m1"
+role = "user"
+text = "We are planning a hike to the mountain lake next month."
+[[conversation.message]]
+id = "c08m2"
+role = "assistant"
+text = "The trail is twelve kilometres with a steep last climb."
+[[conversation.message]]
+id = "c08m3"
+role = "user"
+text = "Pack rain jackets, the forecast up there changes fast."
+
+[[conversation]]
+id = "c09"
+topic = "tea"
+[[conversation.message]]
+id = "c09m1"
+role = "user"
+text = "I prefer green tea in the morning and no coffee after noon."
+[[conversation.message]]
+id = "c09m2"
+role = "assistant"
+text = "Coffee keeps me awake at night."
+
+[[conversation]]
+id = "c10"
+topic = "battery"
+[[conversation.message]]
+id = "c10m1"
+role = "user"
+text = "My laptop battery drops from full to empty in two hours."
+[[conversation.message]]
+id = "c10m2"
+role = "assistant"
+text = "The battery health report says 61 percent of design capacity."
+
+[[conversation]]
+id = "c11"
+topic = "guitar"
+[[conversation.message]]
+id = "c11m1"
+role = "user"
+text = "I practise guitar for twenty minutes every evening."
+[[conversation.message]]
+id = "c11m2"
+role = "assistant"
+text = "The F barre chord still buzzes on the second string."
+
+[[conversation]]
+id = "c12"
+topic = "gift"
+[[conversation.message]]
+id = "c12m1"
+role = "user"
+text = "For my sister's birthday I bought her a book of short stories."
+[[conversation.message]]
+id = "c12m2"
+role = "assistant"
+text = "She liked the stories about the lighthouse keeper best."
+
+[[conversation]]
+id = "c13"
+topic = "router"
+[[conversation.message]]
+id = "c13m1"
+role = "user"
+text = "The home router drops the connection every evening around nine."
+[[conversation.message]]
+id = "c13m2"
+role = "assistant"
+text = "Rebooting the router fixes it for a day."
+
+[[conversation]]
+id = "c14"
+topic = "venv"
+[[conversation.message]]
+id = "c14m1"
+role = "user"
+text = "The Python virtualenv picks up the wrong interpreter."
+[[conversation.message]]
+id = "c14m2"
+role = "assistant"
+text = "Recreating the venv with python3.12 solved it."
+
+[[conversation]]
+id = "c15"
+topic = "garden"
+[[conversation.message]]
+id = "c15m1"
+role = "user"
+text = "The tomatoes in the garden finally turned red."
+[[conversation.message]]
+id = "c15m2"
+role = "assistant"
+text = "Something is eating the lettuce leaves at night."
+
+[[conversation]]
+id = "c16"
+topic = "run"
+[[conversation.message]]
+id = "c16m1"
+role = "user"
+text = "I am training for a 10k race in the spring."
+[[conversation.message]]
+id = "c16m2"
+role = "assistant"
+text = "My long run this week was eight kilometres."
+
+[[conversation]]
+id = "c17"
+topic = "film"
+[[conversation.message]]
+id = "c17m1"
+role = "user"
+text = "We watched a science fiction film about a generation ship."
+[[conversation.message]]
+id = "c17m2"
+role = "assistant"
+text = "The ending on the ship felt rushed."
+
+[[conversation]]
+id = "c18"
+topic = "spanish"
+[[conversation.message]]
+id = "c18m1"
+role = "user"
+text = "I am learning Spanish with a lesson every morning."
+[[conversation.message]]
+id = "c18m2"
+role = "assistant"
+text = "The subjunctive mood is the hardest part so far."
+
+[[conversation]]
+id = "c19"
+topic = "dentist"
+[[conversation.message]]
+id = "c19m1"
+role = "user"
+text = "The dentist appointment is on Friday at ten."
+[[conversation.message]]
+id = "c19m2"
+role = "assistant"
+text = "I need to ask the dentist about the sensitive tooth."
+
+[[conversation]]
+id = "c20"
+topic = "card"
+[[conversation.message]]
+id = "c20m1"
+role = "user"
+text = "My card was declined at the supermarket even though there was money in the account."
+[[conversation.message]]
+id = "c20m2"
+role = "assistant"
+text = "The bank said the card had expired last week."
+
+[[conversation]]
+id = "c21"
+topic = "docker"
+[[conversation.message]]
+id = "c21m1"
+role = "user"
+text = "Docker filled the disk with old images and build cache."
+[[conversation.message]]
+id = "c21m2"
+role = "assistant"
+text = "docker system prune freed forty gigabytes."
+
+[[conversation]]
+id = "c22"
+topic = "rebase"
+[[conversation.message]]
+id = "c22m1"
+role = "user"
+text = "The git rebase stopped with a conflict in the config file."
+[[conversation.message]]
+id = "c22m2"
+role = "assistant"
+text = "I resolved the conflict and ran git rebase --continue."
+
+[[conversation]]
+id = "c23"
+topic = "noise"
+[[conversation.message]]
+id = "c23m1"
+role = "user"
+text = "The neighbour upstairs moves furniture at midnight."
+[[conversation.message]]
+id = "c23m2"
+role = "assistant"
+text = "Earplugs help a little with the noise."
+
+[[conversation]]
+id = "c24"
+topic = "pi"
+[[conversation.message]]
+id = "c24m1"
+role = "user"
+text = "The Raspberry Pi temperature sensor reads three degrees too high."
+[[conversation.message]]
+id = "c24m2"
+role = "assistant"
+text = "Moving the sensor away from the board fixed the reading."
+
+[[conversation]]
+id = "c25"
+topic = "book"
+[[conversation.message]]
+id = "c25m1"
+role = "user"
+text = "I want to read Dune before the new film comes out."
+[[conversation.message]]
+id = "c25m2"
+role = "assistant"
+text = "Someone recommended reading the appendices last."
+
+[[conversation]]
+id = "c26"
+topic = "keyboard"
+[[conversation.message]]
+id = "c26m1"
+role = "user"
+text = "I switched my mechanical keyboard to quieter brown switches."
+[[conversation.message]]
+id = "c26m2"
+role = "assistant"
+text = "The space bar rattles a bit after the switch."
+
+[[conversation]]
+id = "c27"
+topic = "chess"
+[[conversation.message]]
+id = "c27m1"
+role = "user"
+text = "I play online chess on Saturday mornings."
+[[conversation.message]]
+id = "c27m2"
+role = "assistant"
+text = "My rating went up after studying endgames."
+
+[[conversation]]
+id = "c28"
+topic = "dal"
+[[conversation.message]]
+id = "c28m1"
+role = "user"
+text = "The dal recipe needs the lentils soaked for an hour."
+[[conversation.message]]
+id = "c28m2"
+role = "assistant"
+text = "Tempering cumin in ghee at the end makes the dal."
+
+[[conversation]]
+id = "c29"
+topic = "camera"
+[[conversation.message]]
+id = "c29m1"
+role = "user"
+text = "I bought a 50mm f/1.8 lens for the camera."
+[[conversation.message]]
+id = "c29m2"
+role = "assistant"
+text = "The new lens is great for portraits in low light."
+
+[[conversation]]
+id = "c30"
+topic = "planning"
+[[conversation.message]]
+id = "c30m1"
+role = "user"
+text = "The planning meeting moved the release to the third quarter."
+[[conversation.message]]
+id = "c30m2"
+role = "assistant"
+text = "Action item: write the migration guide before the release."
+
+[[conversation]]
+id = "c31"
+topic = "postgres"
+[[conversation.message]]
+id = "c31m1"
+role = "user"
+text = "The postgres 16 upgrade broke the pg_trgm extension."
+[[conversation.message]]
+id = "c31m2"
+role = "assistant"
+text = "Reinstalling the extension after the upgrade worked."
+
+[[conversation]]
+id = "c32"
+topic = "sleep"
+[[conversation.message]]
+id = "c32m1"
+role = "user"
+text = "I have been going to bed after one in the morning."
+[[conversation.message]]
+id = "c32m2"
+role = "assistant"
+text = "A fixed wake-up time is supposed to help with sleep."
+
+[[conversation]]
+id = "c33"
+topic = "bike"
+[[conversation.message]]
+id = "c33m1"
+role = "user"
+text = "The bike chain keeps slipping on the smallest gear."
+[[conversation.message]]
+id = "c33m2"
+role = "assistant"
+text = "The shop said the chain is stretched and needs replacing."
+
+[[conversation]]
+id = "c34"
+topic = "printer"
+[[conversation.message]]
+id = "c34m1"
+role = "user"
+text = "The printer shows offline although it is on the network."
+[[conversation.message]]
+id = "c34m2"
+role = "assistant"
+text = "Removing and re-adding the printer fixed it."
+
+[[conversation]]
+id = "c35"
+topic = "vault"
+[[conversation.message]]
+id = "c35m1"
+role = "user"
+text = "The deployment password lives in the vault, not in the repository."
+[[conversation.message]]
+id = "c35m2"
+role = "assistant"
+text = "Rotate the deployment password every ninety days."
+
+[[conversation]]
+id = "c36"
+topic = "weather"
+[[conversation.message]]
+id = "c36m1"
+role = "user"
+text = "It rained all weekend so we stayed in."
+[[conversation.message]]
+id = "c36m2"
+role = "assistant"
+text = "The forecast says sun on Tuesday."
+
+[[conversation]]
+id = "c37"
+topic = "carpark"
+[[conversation.message]]
+id = "c37m1"
+role = "user"
+text = "The car park at the station was full by eight."
+[[conversation.message]]
+id = "c37m2"
+role = "assistant"
+text = "Parking costs four euros a day there."
+
+[[conversation]]
+id = "c38"
+topic = "misosoup"
+[[conversation.message]]
+id = "c38m1"
+role = "user"
+text = "Miso soup is made with dashi and fermented soybean paste."
+[[conversation.message]]
+id = "c38m2"
+role = "assistant"
+text = "Add the tofu at the very end."
+
+[[conversation]]
+id = "c39"
+topic = "racecond"
+[[conversation.message]]
+id = "c39m1"
+role = "user"
+text = "There is a race condition in the scheduler when two jobs start together."
+[[conversation.message]]
+id = "c39m2"
+role = "assistant"
+text = "A mutex around the queue removed the race."
+
+[[conversation]]
+id = "c40"
+topic = "controller"
+[[conversation.message]]
+id = "c40m1"
+role = "user"
+text = "The game controller's left stick drifts."
+[[conversation.message]]
+id = "c40m2"
+role = "assistant"
+text = "Cleaning under the stick did not help."
+
+[[conversation]]
+id = "c41"
+topic = "sisterflat"
+[[conversation.message]]
+id = "c41m1"
+role = "user"
+text = "My sister moved into a flat with a balcony."
+[[conversation.message]]
+id = "c41m2"
+role = "assistant"
+text = "She is painting the kitchen yellow."
+
+[[conversation]]
+id = "c42"
+topic = "smokealarm"
+[[conversation.message]]
+id = "c42m1"
+role = "user"
+text = "The smoke alarm beeps because its battery is low."
+[[conversation.message]]
+id = "c42m2"
+role = "assistant"
+text = "I replaced the alarm battery with a 9V one."
+
+[[conversation]]
+id = "c43"
+topic = "projector"
+[[conversation.message]]
+id = "c43m1"
+role = "user"
+text = "The projector lens is scratched so the picture is blurry."
+[[conversation.message]]
+id = "c43m2"
+role = "assistant"
+text = "A new projector bulb costs more than expected."
+
+[[conversation]]
+id = "c44"
+topic = "pr24"
+[[conversation.message]]
+id = "c44m1"
+role = "user"
+text = "PR #24 refactors the logging module."
+[[conversation.message]]
+id = "c44m2"
+role = "assistant"
+text = "PR #24 was merged without the changelog entry."
+
+[[conversation]]
+id = "c45"
+topic = "ice7"
+[[conversation.message]]
+id = "c45m1"
+role = "user"
+text = "ICE-7 is an unrelated warning about a missing locale."
+[[conversation.message]]
+id = "c45m2"
+role = "assistant"
+text = "Setting LANG fixed the ICE-7 warning."
+
+[[conversation]]
+id = "c46"
+topic = "rust175"
+[[conversation.message]]
+id = "c46m1"
+role = "user"
+text = "The Rust 1.75 release notes mention async fn in traits."
+[[conversation.message]]
+id = "c46m2"
+role = "assistant"
+text = "Upgrading the toolchain took ten minutes."
+
+[[conversation]]
+id = "c47"
+topic = "pg15"
+[[conversation.message]]
+id = "c47m1"
+role = "user"
+text = "The old server still runs postgres 15 with no extensions."
+[[conversation.message]]
+id = "c47m2"
+role = "assistant"
+text = "Backups of the postgres 15 server run nightly."
+
+[[conversation]]
+id = "c48"
+topic = "tyreshop"
+[[conversation.message]]
+id = "c48m1"
+role = "user"
+text = "The tyre shop is closed on Sundays."
+[[conversation.message]]
+id = "c48m2"
+role = "assistant"
+text = "They also do wheel alignment."
+
+[[conversation]]
+id = "c49"
+topic = "teashop"
+[[conversation.message]]
+id = "c49m1"
+role = "user"
+text = "The tea shop on the corner sells oolong and matcha."
+[[conversation.message]]
+id = "c49m2"
+role = "assistant"
+text = "Their matcha latte is too sweet."
+
+[[conversation]]
+id = "c50"
+topic = "dogpark"
+[[conversation.message]]
+id = "c50m1"
+role = "user"
+text = "The dog park was muddy after the rain."
+[[conversation.message]]
+id = "c50m2"
+role = "assistant"
+text = "A golden retriever kept stealing balls."
+
+[[conversation]]
+id = "c51"
+topic = "pizza"
+[[conversation.message]]
+id = "c51m1"
+role = "user"
+text = "The pizza dough rose overnight in the fridge."
+[[conversation.message]]
+id = "c51m2"
+role = "assistant"
+text = "Bake the pizza on the top shelf at the highest heat."
+
+[[conversation]]
+id = "c52"
+topic = "piano"
+[[conversation.message]]
+id = "c52m1"
+role = "user"
+text = "The piano at my friend's house is out of tune."
+[[conversation.message]]
+id = "c52m2"
+role = "assistant"
+text = "Tuning a piano takes about two hours."
+
+[[conversation]]
+id = "c53"
+topic = "french"
+[[conversation.message]]
+id = "c53m1"
+role = "user"
+text = "My colleague is learning French for a trip."
+[[conversation.message]]
+id = "c53m2"
+role = "assistant"
+text = "French pronunciation is harder than the grammar."
+
+[[conversation]]
+id = "c54"
+topic = "marathon"
+[[conversation.message]]
+id = "c54m1"
+role = "user"
+text = "A marathon is forty-two kilometres long."
+[[conversation.message]]
+id = "c54m2"
+role = "assistant"
+text = "The city marathon closes the main road every April."
+
+[[conversation]]
+id = "c55"
+topic = "vegmarket"
+[[conversation.message]]
+id = "c55m1"
+role = "user"
+text = "The farmers market sells vegetables on Wednesdays."
+[[conversation.message]]
+id = "c55m2"
+role = "assistant"
+text = "Carrots there are cheaper than in the supermarket."
+
+[[conversation]]
+id = "c56"
+topic = "boardgames"
+[[conversation.message]]
+id = "c56m1"
+role = "user"
+text = "We played a board game about building railways."
+[[conversation.message]]
+id = "c56m2"
+role = "assistant"
+text = "The railway game took three hours."
+
+[[conversation]]
+id = "c57"
+topic = "insomnia"
+[[conversation.message]]
+id = "c57m1"
+role = "user"
+text = "Insomnia is the persistent difficulty falling asleep."
+[[conversation.message]]
+id = "c57m2"
+role = "assistant"
+text = "Screens before bed are often blamed."
+
+[[conversation]]
+id = "c58"
+topic = "quarterly"
+[[conversation.message]]
+id = "c58m1"
+role = "user"
+text = "The quarterly report is due at the end of the month."
+[[conversation.message]]
+id = "c58m2"
+role = "assistant"
+text = "Finance asked for the numbers by Friday."
+
+[[conversation]]
+id = "c59"
+topic = "curry"
+[[conversation.message]]
+id = "c59m1"
+role = "user"
+text = "The curry was too spicy for the children."
+[[conversation.message]]
+id = "c59m2"
+role = "assistant"
+text = "Yoghurt on the side cooled it down."
+
+[[conversation]]
+id = "c60"
+topic = "wifi"
+[[conversation.message]]
+id = "c60m1"
+role = "user"
+text = "The office wifi needs a password from reception."
+[[conversation.message]]
+id = "c60m2"
+role = "assistant"
+text = "Guests get a separate network."
+
+[[conversation]]
+id = "c61"
+topic = "vault2"
+[[conversation.message]]
+id = "c61m1"
+role = "user"
+text = "The bank vault scene in the film was tense."
+[[conversation.message]]
+id = "c61m2"
+role = "assistant"
+text = "The heist plan involved a tunnel."
+
+[[conversation]]
+id = "c62"
+topic = "diskspace"
+[[conversation.message]]
+id = "c62m1"
+role = "user"
+text = "The phone storage is full of photos."
+[[conversation.message]]
+id = "c62m2"
+role = "assistant"
+text = "Moving photos to the cloud freed space."
+
+[[conversation]]
+id = "c63"
+topic = "merge"
+[[conversation.message]]
+id = "c63m1"
+role = "user"
+text = "The merge request needs two approvals."
+[[conversation.message]]
+id = "c63m2"
+role = "assistant"
+text = "Squash the commits before merging."
+
+[[conversation]]
+id = "c64"
+topic = "battery2"
+[[conversation.message]]
+id = "c64m1"
+role = "user"
+text = "Electric car batteries lose capacity in the cold."
+[[conversation.message]]
+id = "c64m2"
+role = "assistant"
+text = "Pre-heating the car on the charger helps."
+
+[[conversation]]
+id = "c65"
+topic = "camera2"
+[[conversation.message]]
+id = "c65m1"
+role = "user"
+text = "The security camera at the door records motion."
+[[conversation.message]]
+id = "c65m2"
+role = "assistant"
+text = "Clips are kept for seven days."
+
+[[conversation]]
+id = "c66"
+topic = "dentist2"
+[[conversation.message]]
+id = "c66m1"
+role = "user"
+text = "The dentist office has new opening hours."
+[[conversation.message]]
+id = "c66m2"
+role = "assistant"
+text = "The receptionist changed in the summer."
+
+[[conversation]]
+id = "c67"
+topic = "bike2"
+[[conversation.message]]
+id = "c67m1"
+role = "user"
+text = "The bike lane on the bridge is finally open."
+[[conversation.message]]
+id = "c67m2"
+role = "assistant"
+text = "Cycling to work takes twenty minutes now."
+
+[[conversation]]
+id = "c68"
+topic = "card2"
+[[conversation.message]]
+id = "c68m1"
+role = "user"
+text = "I sent a birthday card to my grandmother."
+[[conversation.message]]
+id = "c68m2"
+role = "assistant"
+text = "The card had a pressed flower on the front."
+
+[[conversation]]
+id = "c69"
+topic = "printer2"
+[[conversation.message]]
+id = "c69m1"
+role = "user"
+text = "3D printers melt plastic filament layer by layer."
+[[conversation.message]]
+id = "c69m2"
+role = "assistant"
+text = "PLA is the easiest filament to start with."
+
+[[conversation]]
+id = "c70"
+topic = "weather2"
+[[conversation.message]]
+id = "c70m1"
+role = "user"
+text = "Weather apps disagree about the weekend."
+[[conversation.message]]
+id = "c70m2"
+role = "assistant"
+text = "One says rain, the other says sun."
+
+[[conversation]]
+id = "c71"
+topic = "stocklist"
+[[conversation.message]]
+id = "c71m1"
+role = "user"
+text = "The stock list for the pantry: rice, lentils, oats, flour."
+[[conversation.message]]
+id = "c71m2"
+role = "assistant"
+text = "We are out of flour again."
+
+[[conversation]]
+id = "c72"
+topic = "googlemaps"
+[[conversation.message]]
+id = "c72m1"
+role = "user"
+text = "Google Maps sent us down a closed road."
+[[conversation.message]]
+id = "c72m2"
+role = "assistant"
+text = "We reported the closure in the app."
+
+[[conversation]]
+id = "c73"
+topic = "jupiter"
+[[conversation.message]]
+id = "c73m1"
+role = "user"
+text = "Jupiter was bright in the night sky this week."
+[[conversation.message]]
+id = "c73m2"
+role = "assistant"
+text = "Binoculars show its four largest moons."
+
+[[conversation]]
+id = "c74"
+topic = "peru"
+[[conversation.message]]
+id = "c74m1"
+role = "user"
+text = "A friend is back from a trip to the mountains in Peru."
+[[conversation.message]]
+id = "c74m2"
+role = "assistant"
+text = "She said the altitude made her tired."
+
+[[conversation]]
+id = "c75"
+topic = "podcastmic"
+[[conversation.message]]
+id = "c75m1"
+role = "user"
+text = "The podcast microphone picks up the fan noise."
+[[conversation.message]]
+id = "c75m2"
+role = "assistant"
+text = "A foam cover reduced the noise."
+
+[[conversation]]
+id = "c76"
+topic = "tap"
+[[conversation.message]]
+id = "c76m1"
+role = "user"
+text = "The kitchen tap drips at night."
+[[conversation.message]]
+id = "c76m2"
+role = "assistant"
+text = "The washer inside the tap might be worn."
+
+[[conversation]]
+id = "c77"
+topic = "football"
+[[conversation.message]]
+id = "c77m1"
+role = "user"
+text = "The kids' football practice moved to Thursdays."
+[[conversation.message]]
+id = "c77m2"
+role = "assistant"
+text = "Bring shin pads and water."
+
+[[conversation]]
+id = "c78"
+topic = "joke"
+[[conversation.message]]
+id = "c78m1"
+role = "user"
+text = "The comedian's joke about airports fell flat."
+[[conversation.message]]
+id = "c78m2"
+role = "assistant"
+text = "The rest of the show was funny."
+
+[[conversation]]
+id = "c79"
+topic = "mars"
+[[conversation.message]]
+id = "c79m1"
+role = "user"
+text = "The Mars rover found layered rocks in the crater."
+[[conversation.message]]
+id = "c79m2"
+role = "assistant"
+text = "The rover's wheels are wearing out."
+
+[[conversation]]
+id = "c80"
+topic = "sourdough2"
+[[conversation.message]]
+id = "c80m1"
+role = "user"
+text = "The bakery on the high street sells sourdough on Saturdays only."
+[[conversation.message]]
+id = "c80m2"
+role = "assistant"
+text = "It sells out by ten."
+
+[[conversation]]
+id = "c81"
+topic = "guitarshop"
+[[conversation.message]]
+id = "c81m1"
+role = "user"
+text = "The guitar shop restrings guitars while you wait."
+[[conversation.message]]
+id = "c81m2"
+role = "assistant"
+text = "Strings cost eight euros a set."

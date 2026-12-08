@@ -358,7 +358,9 @@ impl Default for MemoryConfig {
             recall_limit: 3,
             recall_max_chars: 600,
             semantic: true,
-            semantic_floor: 0.5,
+            // From the retrieval eval's sweep (BASELINES, 2026-12-08): the
+            // highest hit rate at which no listed near-miss comes back.
+            semantic_floor: 0.63,
         }
     }
 }
