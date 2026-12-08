@@ -1024,7 +1024,7 @@ impl MemoryManager {
 
     /// Drop duplicates, unreliable answers and the current session, preserving
     /// FTS ranking, then cap to `limit`.
-    fn curate(
+    pub(crate) fn curate(
         &self,
         results: Vec<RecallResult>,
         limit: usize,

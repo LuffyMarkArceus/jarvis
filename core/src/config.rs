@@ -341,6 +341,12 @@ pub struct MemoryConfig {
     pub recall_limit: usize,
     /// Character budget for the rendered recall block.
     pub recall_max_chars: usize,
+    /// Recall by meaning as well as keywords (Phase 8a), when the embedding
+    /// model is available; without it, recall is keyword-only.
+    pub semantic: bool,
+    /// The lowest meaning score (cosine similarity) a recalled message may
+    /// have, unless it matched on an identifier. Set from the retrieval eval.
+    pub semantic_floor: f32,
 }
 
 impl Default for MemoryConfig {
@@ -351,6 +357,8 @@ impl Default for MemoryConfig {
             recall_enabled: true,
             recall_limit: 3,
             recall_max_chars: 600,
+            semantic: true,
+            semantic_floor: 0.5,
         }
     }
 }
