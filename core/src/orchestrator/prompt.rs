@@ -282,34 +282,63 @@ impl Orchestrator {
         input: &str,
         prompt: String,
         web: bool,
+        query_vec: Option<&[f32]>,
     ) -> Recalled {
         let prompt = with_mode_line(prompt, &rec.pinned.mode);
+        // A spilled request goes to the remote tier, and a remote model gets
+        // nothing from other conversations (owner, 2026-11-30).
+        let spill = self
+            .can_spill(rec)
+            .then(|| (prompt.clone(), Label::default()));
+        let remote = destination_of(&self.turn_tier(rec).0).is_remote();
         // A web question is about the world now: old conversations only
         // mislead it (real use, 2026-11-26).
-        if web {
-            let spill = self
-                .can_spill(rec)
-                .then(|| (prompt.clone(), Label::default()));
+        if web || remote {
             return Recalled {
                 prompt,
                 label: Label::default(),
                 spill,
             };
         }
-        let remote = destination_of(&self.turn_tier(rec).0).is_remote();
-        let spill = self.can_spill(rec).then(|| {
-            let (block, label) = self
-                .recall_block(rec.conversation, input, true)
-                .unwrap_or_default();
-            (append_recall(prompt.clone(), block), label)
-        });
         let (block, label) = self
-            .recall_block(rec.conversation, input, remote)
+            .recall_block(rec.conversation, input, query_vec)
             .unwrap_or_default();
         Recalled {
             prompt: append_recall(prompt, block),
             label,
             spill,
+        }
+    }
+
+    /// The query's embedding, for recall by meaning: only when the turn
+    /// will recall at all (semantic on, not web, local tier). A failure is
+    /// logged once and the turn recalls by keyword.
+    pub(super) async fn query_vector(
+        &self,
+        rec: &TurnRecorder<'_>,
+        input: &str,
+        web: bool,
+    ) -> Option<Vec<f32>> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let embedder = self.embedder.as_ref()?;
+        if !self.config.memory.semantic
+            || !self.config.memory.recall_enabled
+            || web
+            || destination_of(&self.turn_tier(rec).0).is_remote()
+        {
+            return None;
+        }
+        match embedder
+            .embed(&[input.to_string()], crate::embed::EmbedKind::Query)
+            .await
+        {
+            Ok(mut vectors) => vectors.pop(),
+            Err(e) => {
+                if !self.embed_failed.swap(true, Relaxed) {
+                    warn!("recall by meaning is off for now, using keywords: {}", e);
+                }
+                None
+            }
         }
     }
 
@@ -338,53 +367,35 @@ impl Orchestrator {
         }
     }
 
-    /// `remote`: for a request to a remote destination, which leaves out
-    /// what the policy would not send.
+    /// What earlier conversations know about `input`, for a local request.
+    /// With `query_vec`, by meaning as well as keywords.
     pub(super) fn recall_block(
         &self,
         conv: &Conversation,
         input: &str,
-        remote: bool,
+        query_vec: Option<&[f32]>,
     ) -> Option<(Option<String>, Label)> {
         if !self.config.memory.recall_enabled {
             return None;
         }
         let memory = self.memory.as_ref()?;
-        let results = memory
-            .recall_in(input, self.config.memory.recall_limit, Some(&conv.id))
-            .ok()?;
-        // Asking an old question again matches that question in FTS; there is
+        let model = self.embedder.as_ref().map_or("", |e| e.model());
+        let results = crate::recall::hybrid_recall(
+            memory,
+            input,
+            query_vec,
+            model,
+            self.config.memory.recall_limit,
+            Some(&conv.id),
+            self.config.memory.semantic_floor,
+        )
+        .ok()?;
+        // Asking an old question again matches that question; there is
         // nothing to remember and it must not pose as memory.
         let results: Vec<_> = results
             .into_iter()
             .filter(|result| !memory::is_echo(result, input))
             .collect();
-        // Recall is optional context. On a remote tier, a recalled message
-        // the policy would not send is left out rather than asked about: a
-        // prompt on every question (every message stored before labels is
-        // unknown) would be answered by reflex. Required content - what the
-        // user asked about - is still asked about in ask_model.
-        let results: Vec<_> = if remote {
-            let policy = self.egress_policy();
-            let before = results.len();
-            let kept: Vec<_> = results
-                .into_iter()
-                .filter(|r| {
-                    let mut label = recalled_label(r);
-                    label.absorb(&Label::of(Origin::Memory));
-                    egress::check(&[label], &policy) == Verdict::Send
-                })
-                .collect();
-            if kept.len() < before {
-                info!(
-                    "recall: {} message(s) left out of a remote request by policy",
-                    before - kept.len()
-                );
-            }
-            kept
-        } else {
-            results
-        };
         let block = memory::render_recall(&results, self.config.memory.recall_max_chars);
         let mut label = Label::default();
         if block.is_some() {
@@ -436,6 +447,8 @@ impl Orchestrator {
     ) {
         if let Some(ref m) = self.memory {
             let _ = m.add_answer(&conv.id, content, Some(label), model);
+            // New messages to embed (8a).
+            self.embed_signal.notify_one();
         }
     }
 }

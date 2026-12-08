@@ -446,3 +446,55 @@ mod tests {
         assert!(Message::decode("not json").is_err());
     }
 }
+
+/// The `jarvis status` line for recall by meaning (Phase 8a), from a
+/// `status` result; `None` from a daemon too old to report it.
+pub fn semantic_recall_line(status: &Value) -> Option<String> {
+    let s = status.get("semantic_recall")?;
+    Some(match s["state"].as_str()? {
+        "on" => format!(
+            "Semantic recall: on ({} of {} messages embedded)",
+            s["embedded"].as_u64().unwrap_or(0),
+            s["total"].as_u64().unwrap_or(0)
+        ),
+        _ => format!(
+            "Semantic recall: off ({})",
+            s["reason"].as_str().unwrap_or("no reason given")
+        ),
+    })
+}
+
+#[cfg(test)]
+mod semantic_line_tests {
+    use super::*;
+
+    #[test]
+    fn on_says_how_much_is_embedded() {
+        let status = serde_json::json!({ "semantic_recall": {
+            "state": "on", "reason": null, "embedded": 512, "total": 756 } });
+        assert_eq!(
+            semantic_recall_line(&status).as_deref(),
+            Some("Semantic recall: on (512 of 756 messages embedded)")
+        );
+    }
+
+    #[test]
+    fn off_says_why() {
+        let status = serde_json::json!({ "semantic_recall": {
+            "state": "off",
+            "reason": "nomic-embed-text not installed: ollama pull nomic-embed-text",
+            "embedded": 0, "total": 0 } });
+        assert_eq!(
+            semantic_recall_line(&status).as_deref(),
+            Some("Semantic recall: off (nomic-embed-text not installed: ollama pull nomic-embed-text)")
+        );
+    }
+
+    #[test]
+    fn an_older_daemon_has_no_line() {
+        assert_eq!(
+            semantic_recall_line(&serde_json::json!({ "status": "running" })),
+            None
+        );
+    }
+}

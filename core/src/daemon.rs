@@ -21,6 +21,71 @@ pub struct Daemon {
 }
 
 impl Daemon {
+    /// Keep stored messages embedded (8a): at start, and whenever a turn
+    /// stores an answer. One batch of 16 at a time with a pause between, so
+    /// a backfill shares the GPU instead of holding it. Nothing to do without
+    /// an embedder or a memory database.
+    pub fn start_embedding(&self) {
+        let (Some(embedder), Some(memory)) = (self.orchestrator.embedder(), self.memory.clone())
+        else {
+            return;
+        };
+        let signal = self.orchestrator.embed_signal();
+        tokio::spawn(async move {
+            use std::time::Duration;
+            loop {
+                match crate::recall::embed_batch(&memory, embedder.as_ref(), 16).await {
+                    Ok(0) => {
+                        tokio::select! {
+                            _ = signal.notified() => {}
+                            _ = tokio::time::sleep(Duration::from_secs(300)) => {}
+                        }
+                    }
+                    Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                    Err(e) => {
+                        tracing::warn!("embedding paused: {}", e);
+                        tokio::select! {
+                            _ = signal.notified() => {}
+                            _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Whether recall by meaning works, and how much of memory it covers,
+    /// for `jarvis status`.
+    pub async fn semantic_status(&self) -> serde_json::Value {
+        let off = |reason: String| serde_json::json!({ "state": "off", "reason": reason, "embedded": 0, "total": 0 });
+        let Some(embedder) = self.orchestrator.embedder() else {
+            return off(if self.config.memory.semantic {
+                "it needs a local Ollama model provider".to_string()
+            } else {
+                "turned off ([memory] semantic = false)".to_string()
+            });
+        };
+        let model = embedder.model().to_string();
+        match embedder.probe().await {
+            crate::embed::Availability::Ready => {
+                let (embedded, total) = self
+                    .memory
+                    .as_ref()
+                    .and_then(|m| m.embedding_counts(&model).ok())
+                    .unwrap_or((0, 0));
+                serde_json::json!({
+                    "state": "on", "reason": null, "embedded": embedded, "total": total
+                })
+            }
+            crate::embed::Availability::ModelMissing => {
+                off(format!("{model} not installed: ollama pull {model}"))
+            }
+            crate::embed::Availability::Unreachable(why) => {
+                off(format!("cannot reach Ollama for {model}: {why}"))
+            }
+        }
+    }
+
     pub fn new(config: Config) -> Result<Self> {
         let orchestrator = Orchestrator::with_config(config.clone())?;
         Self::with_orchestrator(config, orchestrator)

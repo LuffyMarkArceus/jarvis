@@ -191,6 +191,12 @@ pub struct Orchestrator {
     mcp: McpClient,
     /// The queue every local model call waits in (6.5b).
     lane: Arc<crate::lane::LocalLane>,
+    /// Embeddings for recall by meaning (8a); `None` without one.
+    embedder: Option<Arc<dyn crate::embed::Embedder>>,
+    /// Woken when a turn has stored new messages to embed.
+    embed_signal: Arc<tokio::sync::Notify>,
+    /// A failing query embedding is logged once per run, not every turn.
+    embed_failed: std::sync::atomic::AtomicBool,
 }
 
 impl Orchestrator {
@@ -209,7 +215,19 @@ impl Orchestrator {
             None => None,
         };
         let permissions = PermissionManager::new(&config)?;
-        let orchestrator = Self::with_parts(config, client, permissions).with_remote(remote);
+        // Embeddings come from the local tier's Ollama: never from a remote
+        // provider, which would send every stored message off the machine.
+        let embedder: Option<Arc<dyn crate::embed::Embedder>> =
+            (config.memory.semantic && config.model.provider == "ollama").then(|| {
+                Arc::new(crate::embed::OllamaEmbedder::new(
+                    &config.model.base_url,
+                    &config.model.embedding_model,
+                    &config.model.keep_alive,
+                )) as Arc<dyn crate::embed::Embedder>
+            });
+        let orchestrator = Self::with_parts(config, client, permissions)
+            .with_remote(remote)
+            .with_embedder(embedder);
         // Start MCP servers in the background: a slow or broken server must
         // not delay the first prompt, and discovery results simply appear in
         // the cache when they are ready.
@@ -270,7 +288,25 @@ impl Orchestrator {
             permissions,
             mcp: McpClient::new(),
             lane: crate::lane::LocalLane::new(config_slots),
+            embedder: None,
+            embed_signal: Arc::new(tokio::sync::Notify::new()),
+            embed_failed: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Recall by meaning with `embedder`; `None` turns it off.
+    pub fn with_embedder(mut self, embedder: Option<Arc<dyn crate::embed::Embedder>>) -> Self {
+        self.embedder = embedder;
+        self
+    }
+
+    pub fn embedder(&self) -> Option<Arc<dyn crate::embed::Embedder>> {
+        self.embedder.clone()
+    }
+
+    /// Notified after a turn stores an answer: there is something to embed.
+    pub fn embed_signal(&self) -> Arc<tokio::sync::Notify> {
+        self.embed_signal.clone()
     }
 
     /// The local lane, for status and tests.

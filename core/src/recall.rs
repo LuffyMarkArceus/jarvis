@@ -101,20 +101,35 @@ pub async fn embed_pending(
     embedder: &dyn Embedder,
     batch: usize,
 ) -> Result<usize> {
-    let model = embedder.model().to_string();
     let mut done = 0;
     loop {
-        let pending = memory.pending_embeddings(&model, batch.max(1))?;
-        if pending.is_empty() {
+        let n = embed_batch(memory, embedder, batch).await?;
+        if n == 0 {
             return Ok(done);
         }
-        let texts: Vec<String> = pending.iter().map(|(_, text)| text.clone()).collect();
-        let vectors = embedder.embed(&texts, EmbedKind::Document).await?;
-        for ((id, _), vector) in pending.iter().zip(&vectors) {
-            memory.store_embedding(*id, &model, vector)?;
-        }
-        done += pending.len();
+        done += n;
     }
+}
+
+/// Embed one batch of at most `batch` messages; how many. The daemon's
+/// worker calls this with a pause between batches, so a backfill of the
+/// whole history does not hold the GPU in one go.
+pub async fn embed_batch(
+    memory: &MemoryManager,
+    embedder: &dyn Embedder,
+    batch: usize,
+) -> Result<usize> {
+    let model = embedder.model().to_string();
+    let pending = memory.pending_embeddings(&model, batch.max(1))?;
+    if pending.is_empty() {
+        return Ok(0);
+    }
+    let texts: Vec<String> = pending.iter().map(|(_, text)| text.clone()).collect();
+    let vectors = embedder.embed(&texts, EmbedKind::Document).await?;
+    for ((id, _), vector) in pending.iter().zip(&vectors) {
+        memory.store_embedding(*id, &model, vector)?;
+    }
+    Ok(pending.len())
 }
 
 #[cfg(test)]

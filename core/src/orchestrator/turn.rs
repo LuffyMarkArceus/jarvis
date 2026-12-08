@@ -109,7 +109,14 @@ impl Orchestrator {
         sink: Option<&UnboundedSender<String>>,
         rec: &TurnRecorder<'_>,
     ) -> Result<String> {
-        let recalled = self.with_recall(rec, input, self.conversation_prompt_for(history), false);
+        let query_vec = self.query_vector(rec, input, false).await;
+        let recalled = self.with_recall(
+            rec,
+            input,
+            self.conversation_prompt_for(history),
+            false,
+            query_vec.as_deref(),
+        );
         let mut plan = context::assemble(&recalled.prompt, input, history, &self.config.context, 0);
         self.mark_history(&mut plan.messages);
         self.log_plan(&plan);
@@ -196,7 +203,14 @@ impl Orchestrator {
         // The offered tools are the request's tools. There is no second
         // filter here, and no way for the prompt to mention anything else.
         let tools = plan.schemas();
-        let recalled = self.with_recall(rec, input, self.tool_system_prompt(&plan.tools), plan.web);
+        let query_vec = self.query_vector(rec, input, plan.web).await;
+        let recalled = self.with_recall(
+            rec,
+            input,
+            self.tool_system_prompt(&plan.tools),
+            plan.web,
+            query_vec.as_deref(),
+        );
         let reserved = self.tool_schema_tokens(&tools);
         let assembled = context::assemble(
             &recalled.prompt,

@@ -653,13 +653,59 @@ fn a_web_turn_gets_no_recall_from_other_conversations() {
     let conv = jarvis.new_conversation();
     let rec = TurnRecorder::new(&conv);
     let input = "what happened to Google stock";
-    let chat = jarvis.with_recall(&rec, input, "base".to_string(), false);
+    let chat = jarvis.with_recall(&rec, input, "base".to_string(), false, None);
     assert!(
         chat.prompt.contains("Google stock fell"),
         "chat still recalls: {}",
         chat.prompt
     );
-    let web = jarvis.with_recall(&rec, input, "base".to_string(), true);
+    let web = jarvis.with_recall(&rec, input, "base".to_string(), true, None);
     assert!(!web.prompt.contains("Google stock fell"), "{}", web.prompt);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_spilled_request_carries_no_recall() {
+    // The owner's decision (2026-11-30): nothing from other conversations
+    // reaches a remote model, including a turn spilled there by a busy GPU.
+    let dir = std::env::temp_dir().join(format!("jarvis-spill-recall-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = Config::default();
+    config.general.data_dir = dir.clone();
+    config.memory.db_path = dir.join("memory.db");
+    config.remote = Some(crate::config::RemoteConfig {
+        model: crate::config::ModelConfig {
+            provider: "openai".into(),
+            base_url: "https://models.example/v1".into(),
+            default_model: "cloud-model".into(),
+            ..crate::config::ModelConfig::default()
+        },
+        ..crate::config::RemoteConfig::default()
+    });
+    let permissions =
+        PermissionManager::with_paths(dir.join("permissions.toml"), dir.join("audit.db")).unwrap();
+    let jarvis =
+        Orchestrator::with_parts(config, Arc::new(crate::eval::ScriptedProvider), permissions)
+            .with_remote(Some(Arc::new(crate::eval::ScriptedProvider)));
+    let memory = jarvis.memory.as_ref().unwrap();
+    memory.create_session("old").unwrap();
+    memory
+        .add_message("old", "user", "the deployment password lives in the vault")
+        .unwrap();
+    let conv = jarvis.new_conversation();
+    let rec = TurnRecorder::new(&conv);
+    let recalled = jarvis.with_recall(
+        &rec,
+        "where is the deployment password?",
+        "base".into(),
+        false,
+        None,
+    );
+    assert!(
+        recalled.prompt.contains("lives in the vault"),
+        "local still recalls"
+    );
+    let (spill, _) = recalled.spill.expect("this turn could spill");
+    assert!(!spill.contains("lives in the vault"), "{spill}");
     let _ = std::fs::remove_dir_all(dir);
 }

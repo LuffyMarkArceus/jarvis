@@ -92,3 +92,115 @@ async fn recall_is_not_blocked_while_an_embedding_is_in_flight() {
     assert_eq!(worker.await.unwrap().unwrap(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ------------------------------------------------------------ in a real turn
+
+use jarvis_core::eval::RecordingProvider;
+use jarvis_core::orchestrator::Orchestrator;
+use jarvis_core::permissions::PermissionManager;
+
+fn cars() -> MapEmbedder {
+    MapEmbedder::new(
+        "test-model",
+        &[
+            ("car", vec![1.0, 0.0]),
+            ("drive", vec![1.0, 0.0]),
+            ("corolla", vec![1.0, 0.0]),
+            ("password", vec![0.0, 1.0]),
+        ],
+    )
+}
+
+struct Turn {
+    dir: PathBuf,
+    jarvis: Orchestrator,
+    local: Arc<RecordingProvider>,
+    memory: MemoryManager,
+    config: Config,
+}
+
+/// An orchestrator over a fresh memory holding `old` in another
+/// conversation, embedded with `embedder` when it works.
+async fn turn_with(old: &[&str], embedder: Arc<MapEmbedder>) -> Turn {
+    let (memory, dir) = memory();
+    memory.create_session("old").unwrap();
+    for text in old {
+        memory.add_message("old", "user", text).unwrap();
+    }
+    let _ = jarvis_core::recall::embed_pending(&memory, embedder.as_ref(), 16).await;
+    let mut config = Config::default();
+    config.general.data_dir = dir.clone();
+    config.memory.db_path = dir.join("memory.db");
+    let permissions =
+        PermissionManager::with_paths(dir.join("permissions.toml"), dir.join("audit.db")).unwrap();
+    let local = Arc::new(RecordingProvider::replying("an answer"));
+    let jarvis = Orchestrator::with_parts(config.clone(), local.clone(), permissions)
+        .with_embedder(Some(embedder));
+    Turn {
+        dir,
+        jarvis,
+        local,
+        memory,
+        config,
+    }
+}
+
+#[tokio::test]
+async fn a_local_turn_recalls_by_meaning() {
+    let t = turn_with(&["I bought a Corolla last year"], Arc::new(cars())).await;
+    let conv = t.jarvis.new_conversation();
+    t.jarvis
+        .run_turn(&conv, "what car do I drive?", None, None, None)
+        .await
+        .unwrap();
+    let sent = t.local.requests().join("\n");
+    assert!(sent.contains("Corolla"), "not recalled by meaning: {sent}");
+    let _ = std::fs::remove_dir_all(&t.dir);
+}
+
+#[tokio::test]
+async fn without_the_embedding_model_recall_is_keyword_only() {
+    // Review Focus: no model, no Ollama - recall works as it always did.
+    let t = turn_with(
+        &[
+            "the deployment password lives in the vault",
+            "I bought a Corolla last year",
+        ],
+        Arc::new(MapEmbedder::failing()),
+    )
+    .await;
+    let conv = t.jarvis.new_conversation();
+    t.jarvis
+        .run_turn(&conv, "where is the deployment password?", None, None, None)
+        .await
+        .unwrap();
+    let sent = t.local.requests().join("\n");
+    assert!(
+        sent.contains("lives in the vault"),
+        "keyword recall lost: {sent}"
+    );
+    let daemon =
+        jarvis_core::daemon::Daemon::with_orchestrator(t.config.clone(), t.jarvis).unwrap();
+    let status = daemon.semantic_status().await;
+    assert_eq!(status["state"], "off", "{status}");
+    assert!(
+        status["reason"].as_str().is_some_and(|r| !r.is_empty()),
+        "{status}"
+    );
+    let _ = std::fs::remove_dir_all(&t.dir);
+}
+
+#[tokio::test]
+async fn status_says_how_many_messages_are_embedded() {
+    let t = turn_with(&["one", "two"], Arc::new(cars())).await;
+    t.memory
+        .add_message("old", "user", "three, not yet embedded")
+        .unwrap();
+    let daemon =
+        jarvis_core::daemon::Daemon::with_orchestrator(t.config.clone(), t.jarvis).unwrap();
+    let status = daemon.semantic_status().await;
+    assert_eq!(status["state"], "on", "{status}");
+    assert_eq!(status["embedded"], 2, "{status}");
+    assert_eq!(status["total"], 3, "{status}");
+    let _ = std::fs::remove_dir_all(&t.dir);
+}

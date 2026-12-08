@@ -1644,9 +1644,12 @@ impl App {
                     .and_then(Value::as_array)
                     .map(|tools| tools.len())
                     .unwrap_or(0);
-                self.note(Entry::system(format!(
-                    "Daemon {status} · session {session} · {tools} tools"
-                )));
+                let mut text = format!("Daemon {status} · session {session} · {tools} tools");
+                if let Some(line) = jarvis_common::ipc::semantic_recall_line(&result) {
+                    text.push('\n');
+                    text.push_str(&line);
+                }
+                self.note(Entry::system(text));
                 vec![]
             }
             Some(Pending::Trust) => {
@@ -3493,6 +3496,28 @@ mod tests {
         press(&mut app, KeyCode::Tab);
         app.on_paste("use notes/");
         assert_eq!(app.input.text(), "use notes/");
+    }
+
+    #[test]
+    fn status_shows_whether_semantic_recall_is_on() {
+        let mut app = with_session();
+        let actions = enter(&mut app, "/status");
+        let id = match &actions[0] {
+            Action::Request { .. } => app.pending_id.unwrap_or_else(Uuid::new_v4),
+            other => panic!("{other:?}"),
+        };
+        app.begin_request(id, Pending::Status);
+        app.on_response(Response::ok(
+            id,
+            json!({ "status": "running", "semantic_recall": {
+                "state": "off", "reason": "nomic-embed-text not installed: ollama pull nomic-embed-text",
+                "embedded": 0, "total": 0 } }),
+        ));
+        let last = &app.entries.last().unwrap().text;
+        assert!(
+            last.contains("Semantic recall: off (nomic-embed-text not installed"),
+            "{last}"
+        );
     }
 
     #[test]
