@@ -1,6 +1,6 @@
 # Roadmap
 
-Confirmed by the owner 2026-11-03 and 2026-11-05.
+Confirmed by the owner 2026-11-03 and 2026-11-05; the 1.0 finish line set 2026-11-30.
 Where Jarvis stands today is in [STATUS.md](STATUS.md).
 
 Phases 7-11 grew out of the plan written after Phase 4 (voice, proactive
@@ -53,6 +53,18 @@ machines) 11.
   a turn that never finishes says so; a raw tool log is not an answer.
 * The two memory cases failing on small models are not a Jarvis bug: the
   history reaches the model and nemotron passes them.
+
+## Milestone 6.3 - OS sandbox (done, 2026-11-09)
+
+Before Phase 7, because an unattended job needs a boundary that does not
+depend on someone reading a prompt (owner, 2026-11-09).
+
+* `shell.run` runs in bubblewrap: writes only to the workspace, no network,
+  Jarvis's config, permissions, keys, memory, audit, undo and socket hidden.
+* Keys removed from every command's environment.
+* Outside the sandbox (`outside_sandbox`, "run outside the sandbox: X", app
+  launches) always asks; never after untrusted content or unattended.
+* [docs/design/sandbox.md](design/sandbox.md).
 
 ## Milestone 6.4 - measure, and the obvious fixes (2026-11-17)
 
@@ -132,67 +144,23 @@ Following T3 Code:
   card shows what will run.
 * [Spec](superpowers/specs/2026-11-21-tui-transcript-design.md).
 
-## Phase 7 - design (next)
+## Jarvis 1.0 (decided 2026-11-30)
 
-Unattended jobs, each under a mode as its ceiling (`Mode::within`). Spec
-first.
+Jarvis is finished when Phases 8 and 9 below ship. Everything else on the old
+roadmap is listed under "Not in 1.0", each with the reason, so the finish line
+does not move.
 
-## Milestone 6.3 - OS sandbox (done, 2026-11-09)
+## Phase 8 - semantic memory and facts
 
-Before Phase 7, because an unattended job needs a boundary that does not
-depend on someone reading a prompt (owner, 2026-11-09).
-
-* `shell.run` runs in bubblewrap: writes only to the workspace, no network,
-  Jarvis's config, permissions, keys, memory, audit, undo and socket hidden.
-* Keys removed from every command's environment.
-* Outside the sandbox (`outside_sandbox`, "run outside the sandbox: X", app
-  launches) always asks; never after untrusted content or unattended.
-* [docs/design/sandbox.md](design/sandbox.md).
-
-## Later, when wanted: Claude Code / Codex beside Jarvis
-
-Driving the owner's own installed agent CLIs from Jarvis. Revisit after the UI
-and/or other-machines phases, if at all (owner, 2026-11-09). Their tools would
-run outside Jarvis's guardrails, so it is a separate trust boundary, not a
-model provider; check each product's terms first.
-
-## Later, when wanted: batch operations
-
-Renaming or moving many files at once, with a dry-run preview first ("about to
-rename 340 files"). Infrequent but very useful (owner, 2026-11-08). Jarvis has no
-batch operation yet - each change is its own call and prompt - so the preview is
-designed with the operation, not before it.
-
-## A week of real use (before Phase 7)
-
-Use Jarvis for ordinary work for a week and log every failure: wrong
-route, wrong answer, a prompt that was noise, something it could not do.
-The log reorders the rest of this roadmap. So far the order has been
-decided by engineering judgement; from here, use should decide it.
-
-## Phase 7 - proactive behaviour
-
-Jarvis acts without being asked: "remind me at 6", "tell me when this
-download finishes", "every morning, summarise my unread mail".
-
-* A job scheduler in the daemon; time, file and process-exit triggers;
-  desktop notifications.
-* **A permission ceiling for jobs** (T3 Code's `DispatchModeLimit`): a job
-  runs at a set level, and nothing it starts goes higher.
-* Unattended means nobody to ask: Phase 6 already says the action is not
-  run. Phase 7 adds where those go instead - a queue the owner reviews.
-* Stored results for request ids (T3 Code's command receipts): a retried job
-  returns the first run's result instead of running again. No client retries
-  today, so this is built with the first thing that does.
-
-## Phase 8 - semantic memory
-
-* An embeddings sidecar and hybrid ranking (keywords plus meaning): "what
-  car do I drive?" finds "I bought a Corolla".
-* Structured facts about the owner, kept apart from conversation and
-  editable.
-* Possibly a local entity recogniser, which would also let the redactor
-  catch names.
+* **8a, recall by meaning.** Hybrid recall in `memory.db`: keyword search
+  (FTS5) plus an embedding per message (Ollama `nomic-embed-text`), fused by
+  reciprocal rank fusion behind a relevance floor, measured by a retrieval eval
+  and a brute-force benchmark. Remote requests get no recall from other
+  conversations.
+* **8b, facts.** Short facts about the owner, proposed by Jarvis and confirmed
+  on a card, never from untrusted content; local only unless marked shareable;
+  listed, edited and forgotten with `/facts`.
+* [Spec](superpowers/specs/2026-11-30-semantic-memory-design.md).
 
 ## Phase 9 - voice
 
@@ -214,18 +182,16 @@ What voice requires of the core, to plan for before this phase:
    "what may leave the machine" (Phase 5b): decided explicitly, not by
    default.
 
-## Phase 10 - TypeScript UI
+## Not in 1.0
 
-A desktop or web client over the same daemon protocol, once everything
-works in the CLI and TUI. The TUI already proves a second client works;
-this is a third. Every client multiplies the surfaces a feature must
-reach (T3 Code's "hit every surface"), which is a reason to add it late.
-
-## Phase 11 - other machines and Android
-
-* The daemon protocol stays independent of its transport (Unix socket
-  today, TLS over Tailscale later).
-* A thin agent per device registers its tools; permissions say which
-  device a tool may act on.
-* Secret references (T3 Code's `request_secret`): a secret entered
-  privately, never in the conversation.
+* **Phase 7, proactive behaviour** (scheduled jobs, triggers, notifications, a
+  review queue). Scheduled agent tasks already exist in the tools the owner
+  uses daily; Jarvis would duplicate them. `Mode::within`, the ceiling a job
+  would run under, stays in the code.
+* **Phase 10, TypeScript UI.** The TUI is the client; a third client multiplies
+  every feature's surfaces for no new capability.
+* **Phase 11, other machines and Android.** A separate project if ever wanted:
+  it needs a transport, device agents and per-device permissions.
+* **Claude Code / Codex beside Jarvis**, and **batch operations** with a
+  dry-run preview: ideas from earlier phases, not planned.
+* **An entity recogniser** for redacting names (an old Phase 8 idea).

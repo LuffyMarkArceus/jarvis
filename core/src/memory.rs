@@ -6,7 +6,6 @@ use crate::error::{JarvisError, Result};
 use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// A mode setting's name as serde spells it ("allow_all").
@@ -418,10 +417,6 @@ impl MemoryManager {
         messages.reverse();
         Ok(messages)
     }
-
-    pub fn get_db_path(&self) -> &PathBuf {
-        &self.config.memory.db_path
-    }
 }
 
 impl MemoryManager {
@@ -495,17 +490,6 @@ impl MemoryManager {
         conn.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])
             .map_err(|e| JarvisError::Memory(format!("Failed to delete session: {}", e)))?;
         Ok(())
-    }
-
-    pub fn get_message_count(&self, session_id: &str) -> Result<i64> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT COUNT(*) FROM messages WHERE session_id = ?1")
-            .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))?;
-        let count: i64 = stmt
-            .query_row(params![session_id], |row| row.get(0))
-            .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))?;
-        Ok(count)
     }
 
     pub fn get_all_messages(&self, session_id: &str) -> Result<Vec<Message>> {

@@ -4,16 +4,19 @@ Where Jarvis is, what is open, and where to read more. Updated at the end of
 every phase, as part of finishing it. The plan ahead is in
 [ROADMAP.md](ROADMAP.md).
 
-Last updated: 2026-11-24, after Milestone 6.7b (main `e0aed78`).
+Last updated: 2026-12-08, at the start of Phase 8 (main `363d7b3`).
+
+**Jarvis 1.0 = Phase 8 (semantic memory and facts) + Phase 9 (voice).** The rest
+of the old roadmap is listed in ROADMAP.md under "Not in 1.0".
 
 ## At a glance
 
 | | |
 | --- | --- |
-| Code | Rust workspace (`core`, `cli`, `tui`, `common`) + Python MCP sidecars; ~43k lines of Rust |
-| Tests | 807 (`cargo test --workspace`), CI on every push, with real bubblewrap |
-| Evals | 60 cases (`jarvis eval`); at e0aed78: qwen2.5:3b 93.3%, llama3.2:1b 85.6%, nemotron-3-ultra 96.7% ([BASELINES](../evals/BASELINES.md)) |
-| Models | local: Ollama (llama3.2:1b for development, qwen2.5:3b for verification); remote: OpenRouter free tier (nemotron-3-ultra) |
+| Code | Rust workspace (`core`, `cli`, `tui`, `common`) + Python MCP sidecars: about 21.6k lines of production Rust and 16.8k of tests (blank lines and comments excluded), 2.3k of Python |
+| Tests | 812 (`cargo test --workspace`), CI on every push, with real bubblewrap |
+| Evals | 60 cases (`jarvis eval`); qwen2.5:3b 93.3% at 879033f, llama3.2:1b 85.6% and nemotron-3-ultra 96.7% at e0aed78 ([BASELINES](../evals/BASELINES.md)); findings in [docs/findings](findings/) |
+| Models | local: Ollama (qwen2.5:3b by default and for verification, llama3.2:1b for development); remote: OpenRouter free tier (nemotron-3-ultra) |
 | Lessons | 29 entries in the [learning log](learning/README.md) |
 
 ## Phases

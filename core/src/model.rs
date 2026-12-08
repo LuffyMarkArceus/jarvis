@@ -328,30 +328,6 @@ impl OllamaClient {
         Ok(turn.message.content)
     }
 
-    /// Send a chat request with an optional system prompt.
-    ///
-    /// The system prompt is delivered as a `system` role message, which
-    /// Ollama's chat template renders separately from the conversation. That
-    /// keeps behavioural rules out of the user turn, which matters a lot for
-    /// small models that otherwise blend instructions with the request.
-    pub async fn chat_with_system(
-        &self,
-        model: &str,
-        system: Option<&str>,
-        user_message: &str,
-    ) -> Result<String> {
-        let mut messages = Vec::new();
-        if let Some(s) = system {
-            let s = s.trim();
-            if !s.is_empty() {
-                messages.push(ChatMessage::text("system", s));
-            }
-        }
-        messages.push(ChatMessage::text("user", user_message));
-        let turn = self.chat_turn(model, None, &messages, None).await?;
-        Ok(turn.message.content)
-    }
-
     /// Run a full conversation turn, optionally exposing tools to the model.
     ///
     /// Returns the assistant message, which may contain native tool calls.
@@ -509,26 +485,6 @@ impl OllamaClient {
             return Err(JarvisError::Model(format!("HTTP {}", resp.status())));
         }
         Ok(())
-    }
-
-    pub async fn list_models(&self) -> Result<Vec<String>> {
-        let resp = self
-            .client
-            .get(format!("{}/api/tags", self.base_url))
-            .send()
-            .await
-            .map_err(|e| JarvisError::Model(format!("Request failed: {}", e)))?;
-
-        let json: serde_json::Value = resp.json().await?;
-        let models = json["models"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| m["name"].as_str().map(|s| s.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(models)
     }
 }
 
