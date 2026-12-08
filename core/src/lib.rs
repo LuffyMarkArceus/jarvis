@@ -10,6 +10,7 @@ pub mod conversation;
 pub mod daemon;
 pub mod drives;
 pub mod egress;
+pub mod embed;
 pub mod error;
 pub mod eval;
 pub mod ipc;
