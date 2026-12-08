@@ -25,6 +25,7 @@ pub mod permissions;
 pub mod planner;
 pub mod preview;
 pub mod provider;
+pub mod recall;
 pub mod router;
 pub mod sandbox;
 pub mod taint;

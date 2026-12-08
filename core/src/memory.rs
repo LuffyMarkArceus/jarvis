@@ -101,6 +101,7 @@ impl MemoryManager {
         .map_err(|e| JarvisError::Memory(format!("Schema init failed: {}", e)))?;
         Self::add_label_column(&conn)?;
         Self::add_conversation_columns(&conn)?;
+        Self::add_embeddings_table(&conn)?;
         Self::repair_fts_triggers(&conn)
     }
 
@@ -119,6 +120,25 @@ impl MemoryManager {
                 .map_err(|e| JarvisError::Memory(format!("Migration failed: {}", e)))?;
         }
         Ok(())
+    }
+
+    /// Phase 8a: one embedding per message, for recall by meaning. A trigger
+    /// removes a message's embedding with it: this connection does not
+    /// enable foreign keys, so `ON DELETE CASCADE` would do nothing.
+    fn add_embeddings_table(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS message_embeddings (
+                 message_id INTEGER PRIMARY KEY,
+                 model TEXT NOT NULL,
+                 dim INTEGER NOT NULL,
+                 vector BLOB NOT NULL
+             );
+             CREATE TRIGGER IF NOT EXISTS message_embeddings_on_delete
+             AFTER DELETE ON messages BEGIN
+                 DELETE FROM message_embeddings WHERE message_id = old.id;
+             END;",
+        )
+        .map_err(|e| JarvisError::Memory(format!("Migration failed: {}", e)))
     }
 
     /// Milestone 6.5a: each conversation's model and tier, each answer's
@@ -783,6 +803,119 @@ impl MemoryManager {
     }
 
     /// Recall relevant messages across all sessions using FTS5.
+    /// Store `vector` as `message_id`'s embedding under `model`, replacing
+    /// any earlier one.
+    pub fn store_embedding(&self, message_id: i64, model: &str, vector: &[f32]) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO message_embeddings (message_id, model, dim, vector)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                message_id,
+                model,
+                vector.len() as i64,
+                crate::embed::to_blob(vector)
+            ],
+        )
+        .map_err(|e| JarvisError::Memory(format!("Failed to store embedding: {}", e)))?;
+        Ok(())
+    }
+
+    /// Messages recall could return that have no embedding for `model`:
+    /// user and assistant messages with content, oldest first.
+    pub fn pending_embeddings(&self, model: &str, limit: usize) -> Result<Vec<(i64, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT m.id, m.content FROM messages m
+                 LEFT JOIN message_embeddings e ON e.message_id = m.id AND e.model = ?1
+                 WHERE e.message_id IS NULL
+                   AND m.role IN ('user', 'assistant')
+                   AND TRIM(m.content) != ''
+                 ORDER BY m.id
+                 LIMIT ?2",
+            )
+            .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))?;
+        let rows = stmt
+            .query_map(params![model, limit as i64], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| JarvisError::Memory(format!("Row error: {}", e)))
+    }
+
+    /// Every `model` embedding, except those of `exclude_session`'s messages.
+    pub fn embeddings_except(
+        &self,
+        model: &str,
+        exclude_session: Option<&str>,
+    ) -> Result<Vec<(i64, Vec<f32>)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT e.message_id, e.vector FROM message_embeddings e
+                 JOIN messages m ON m.id = e.message_id
+                 WHERE e.model = ?1 AND (?2 IS NULL OR m.session_id != ?2)
+                 ORDER BY e.message_id",
+            )
+            .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))?;
+        let rows = stmt
+            .query_map(params![model, exclude_session], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, blob) = row.map_err(|e| JarvisError::Memory(format!("Row error: {}", e)))?;
+            if let Some(vector) = crate::embed::from_blob(&blob) {
+                out.push((id, vector));
+            }
+        }
+        Ok(out)
+    }
+
+    /// (messages embedded under `model`, messages recall could return).
+    pub fn embedding_counts(&self, model: &str) -> Result<(usize, usize)> {
+        let conn = self.conn.lock().unwrap();
+        let count = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<usize> {
+            conn.query_row(sql, p, |row| row.get::<_, i64>(0))
+                .map(|n| n as usize)
+                .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))
+        };
+        let embedded = count(
+            "SELECT COUNT(*) FROM message_embeddings WHERE model = ?1",
+            &[&model],
+        )?;
+        let total = count(
+            "SELECT COUNT(*) FROM messages
+             WHERE role IN ('user', 'assistant') AND TRIM(content) != ''",
+            &[],
+        )?;
+        Ok((embedded, total))
+    }
+
+    /// The messages `ids` as recall results, in that order; ids that no
+    /// longer exist are skipped.
+    pub fn recall_results_by_ids(&self, ids: &[i64]) -> Result<Vec<RecallResult>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT session_id, role, content, id, 0.0, content, created_at, label
+                 FROM messages WHERE id = ?1",
+            )
+            .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))?;
+        let mut out = Vec::new();
+        for id in ids {
+            match stmt.query_row(params![id], row_to_recall) {
+                Ok(result) => out.push(result),
+                Err(rusqlite::Error::QueryReturnedNoRows) => {}
+                Err(e) => return Err(JarvisError::Memory(format!("Query failed: {}", e))),
+            }
+        }
+        Ok(out)
+    }
+
     pub fn recall(&self, query: &str, limit: usize) -> Result<Vec<RecallResult>> {
         self.recall_in(query, limit, None)
     }
@@ -1183,6 +1316,120 @@ mod tests {
         config.memory.db_path = dir.join("memory.db");
         let manager = MemoryManager::new(config).expect("manager");
         (manager, dir)
+    }
+
+    // ------------------------------------------------------------ embeddings
+
+    #[test]
+    fn the_embeddings_table_migrates_twice() {
+        let (manager, dir) = temp_manager();
+        let config = manager.config.clone();
+        drop(manager);
+        let again = MemoryManager::new(config).expect("second start migrates nothing");
+        let tables: i64 = again
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('message_embeddings', 'message_embeddings_on_delete')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 2, "the table and its trigger");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_embedding_is_stored_and_read_back() {
+        let (manager, dir) = temp_manager();
+        manager.create_session("a").unwrap();
+        let id = manager
+            .add_message("a", "user", "I bought a Corolla")
+            .unwrap();
+        manager.store_embedding(id, "m", &[0.5, -1.0]).unwrap();
+        assert_eq!(
+            manager.embeddings_except("m", None).unwrap(),
+            vec![(id, vec![0.5, -1.0])]
+        );
+        assert_eq!(manager.embedding_counts("m").unwrap(), (1, 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn another_models_vectors_are_not_returned() {
+        // Review Focus: a changed embedding_model never compares across models.
+        let (manager, dir) = temp_manager();
+        manager.create_session("a").unwrap();
+        let id = manager.add_message("a", "user", "hello there").unwrap();
+        manager.store_embedding(id, "a-model", &[1.0, 0.0]).unwrap();
+        assert!(manager
+            .embeddings_except("b-model", None)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            manager.pending_embeddings("b-model", 10).unwrap(),
+            vec![(id, "hello there".to_string())]
+        );
+        assert!(manager
+            .pending_embeddings("a-model", 10)
+            .unwrap()
+            .is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deleting_a_conversation_deletes_its_embeddings() {
+        // Review Focus: a deleted conversation is never recalled by meaning.
+        let (manager, dir) = temp_manager();
+        manager.create_session("gone").unwrap();
+        manager.create_session("kept").unwrap();
+        let gone = manager.add_message("gone", "user", "secret plan").unwrap();
+        let kept = manager
+            .add_message("kept", "user", "ordinary note")
+            .unwrap();
+        manager.store_embedding(gone, "m", &[1.0]).unwrap();
+        manager.store_embedding(kept, "m", &[1.0]).unwrap();
+        manager.delete_session("gone").unwrap();
+        let ids: Vec<i64> = manager
+            .embeddings_except("m", None)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, vec![kept]);
+        assert_eq!(manager.embedding_counts("m").unwrap(), (1, 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pending_skips_system_rows_and_blank_messages() {
+        let (manager, dir) = temp_manager();
+        manager.create_session("a").unwrap();
+        manager.add_message("a", "system", "a system note").unwrap();
+        manager.add_message("a", "user", "   ").unwrap();
+        let answer = manager.add_message("a", "assistant", "an answer").unwrap();
+        let pending: Vec<i64> = manager
+            .pending_embeddings("m", 10)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(pending, vec![answer]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recall_results_come_back_in_the_order_asked() {
+        let (manager, dir) = temp_manager();
+        manager.create_session("a").unwrap();
+        let first = manager.add_message("a", "user", "first").unwrap();
+        let second = manager.add_message("a", "assistant", "second").unwrap();
+        let found = manager.recall_results_by_ids(&[second, first]).unwrap();
+        let ids: Vec<i64> = found.iter().map(|r| r.message_id).collect();
+        assert_eq!(ids, vec![second, first]);
+        assert_eq!(found[0].content, "second");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
