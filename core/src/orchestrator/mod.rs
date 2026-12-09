@@ -199,6 +199,21 @@ pub struct Orchestrator {
     embed_failed: std::sync::atomic::AtomicBool,
 }
 
+/// The embedder for recall by meaning: the local tier's Ollama, when
+/// semantic recall is on and that Ollama is on this machine. The worker
+/// embeds every stored message, unredacted, so an Ollama the egress rules
+/// call remote (another host, or `locality = "remote"`) never gets one.
+pub(crate) fn embedder_for(config: &Config) -> Option<Arc<dyn crate::embed::Embedder>> {
+    let local = crate::egress::destination(&config.model).is_ok_and(|d| !d.is_remote());
+    (config.memory.semantic && config.model.provider == "ollama" && local).then(|| {
+        Arc::new(crate::embed::OllamaEmbedder::new(
+            &config.model.base_url,
+            &config.model.embedding_model,
+            &config.model.keep_alive,
+        )) as Arc<dyn crate::embed::Embedder>
+    })
+}
+
 impl Orchestrator {
     pub fn new() -> Result<Self> {
         Self::with_config(Config::load())
@@ -215,16 +230,7 @@ impl Orchestrator {
             None => None,
         };
         let permissions = PermissionManager::new(&config)?;
-        // Embeddings come from the local tier's Ollama: never from a remote
-        // provider, which would send every stored message off the machine.
-        let embedder: Option<Arc<dyn crate::embed::Embedder>> =
-            (config.memory.semantic && config.model.provider == "ollama").then(|| {
-                Arc::new(crate::embed::OllamaEmbedder::new(
-                    &config.model.base_url,
-                    &config.model.embedding_model,
-                    &config.model.keep_alive,
-                )) as Arc<dyn crate::embed::Embedder>
-            });
+        let embedder = embedder_for(&config);
         let orchestrator = Self::with_parts(config, client, permissions)
             .with_remote(remote)
             .with_embedder(embedder);

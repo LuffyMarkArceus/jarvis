@@ -30,6 +30,10 @@ fn with_mode_line(mut prompt: String, mode: &crate::modes::Mode) -> String {
     prompt
 }
 
+/// How long a turn waits for its query's embedding before recalling by
+/// keyword instead (final review of 8a).
+const QUERY_EMBED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// A system prompt with recall added, and where the recalled text came
 /// from; `spill` is the same for a request a busy GPU sends remote.
 pub(super) struct Recalled {
@@ -328,15 +332,23 @@ impl Orchestrator {
         {
             return None;
         }
-        match embedder
-            .embed(&[input.to_string()], crate::embed::EmbedKind::Query)
-            .await
-        {
-            Ok(mut vectors) => vectors.pop(),
-            Err(e) => {
+        // Every local turn waits for this: a cold or busy embedding model
+        // must not hold the turn, so past the limit it recalls by keyword.
+        let texts = [input.to_string()];
+        let asked = embedder.embed(&texts, crate::embed::EmbedKind::Query);
+        match tokio::time::timeout(QUERY_EMBED_TIMEOUT, asked).await {
+            Ok(Ok(mut vectors)) => vectors.pop(),
+            Ok(Err(e)) => {
                 if !self.embed_failed.swap(true, Relaxed) {
                     warn!("recall by meaning is off for now, using keywords: {}", e);
                 }
+                None
+            }
+            Err(_) => {
+                info!(
+                    "the query embedding took over {:?}; recalling by keyword",
+                    QUERY_EMBED_TIMEOUT
+                );
                 None
             }
         }

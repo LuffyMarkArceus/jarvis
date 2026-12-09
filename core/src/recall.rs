@@ -45,6 +45,18 @@ pub fn is_identifier(term: &str) -> bool {
     term.chars().any(|c| c.is_ascii_digit()) || inner
 }
 
+/// The lower-cased words of `text`, split as [`recall_terms`] splits a
+/// query: on anything but letters, digits, `-` and `_`.
+fn words_of(text: &str) -> std::collections::HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .map(|w| {
+            w.trim_matches(|c: char| c == '-' || c == '_')
+                .to_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
 /// The messages from other conversations most relevant to `query`, at most
 /// `limit`.
 ///
@@ -68,9 +80,11 @@ pub fn hybrid_recall(
     let meaning = nearest(query_vec, &stored, CANDIDATES);
     let keyword_ids: Vec<i64> = keyword.iter().map(|r| r.message_id).collect();
     let vectors: HashMap<i64, &Vec<f32>> = stored.iter().map(|(id, v)| (*id, v)).collect();
-    let texts: HashMap<i64, String> = keyword
+    // Each keyword hit's words, split the way query terms are, so an
+    // identifier matches a whole word: "10" is not in "2010".
+    let words: HashMap<i64, std::collections::HashSet<String>> = keyword
         .iter()
-        .map(|r| (r.message_id, r.content.to_lowercase()))
+        .map(|r| (r.message_id, words_of(&r.content)))
         .collect();
     let identifiers: Vec<String> = recall_terms(query)
         .into_iter()
@@ -82,9 +96,9 @@ pub fn hybrid_recall(
         .filter(|id| {
             let similarity = vectors.get(id).map_or(0.0, |v| cosine(query_vec, v));
             similarity >= floor
-                || texts
+                || words
                     .get(id)
-                    .is_some_and(|text| identifiers.iter().any(|t| text.contains(t.as_str())))
+                    .is_some_and(|w| identifiers.iter().any(|t| w.contains(t)))
         })
         .collect();
     let results = memory.recall_results_by_ids(&kept)?;
@@ -243,6 +257,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ids(&found), ids_);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_identifier_must_match_a_whole_word() {
+        // Final review, Important: "10" inside "2010" let a keyword hit on
+        // "stock" skip the floor.
+        let (memory, dir) = memory();
+        let e = embedder();
+        seeded(
+            &memory,
+            &e,
+            &["Rust 1.54 shipped in 2010; see the Stock_exchange page"],
+        )
+        .await;
+        let query = "Google stock at 10 today?";
+        let found = hybrid_recall(
+            &memory,
+            query,
+            Some(&e.vector(query)),
+            "test-model",
+            3,
+            None,
+            FLOOR,
+        )
+        .unwrap();
+        assert!(found.is_empty(), "{:?}", found);
         let _ = std::fs::remove_dir_all(dir);
     }
 

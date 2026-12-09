@@ -807,9 +807,11 @@ impl MemoryManager {
     /// any earlier one.
     pub fn store_embedding(&self, message_id: i64, model: &str, vector: &[f32]) -> Result<()> {
         let conn = self.conn.lock().unwrap();
+        // Only while the message exists: it may have been deleted while the
+        // embedding was being made, and its vector must not outlive it.
         conn.execute(
             "INSERT OR REPLACE INTO message_embeddings (message_id, model, dim, vector)
-             VALUES (?1, ?2, ?3, ?4)",
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?1)",
             params![
                 message_id,
                 model,
@@ -884,7 +886,8 @@ impl MemoryManager {
                 .map_err(|e| JarvisError::Memory(format!("Query failed: {}", e)))
         };
         let embedded = count(
-            "SELECT COUNT(*) FROM message_embeddings WHERE model = ?1",
+            "SELECT COUNT(*) FROM message_embeddings e JOIN messages m ON m.id = e.message_id
+             WHERE e.model = ?1",
             &[&model],
         )?;
         let total = count(
@@ -1399,6 +1402,29 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![kept]);
         assert_eq!(manager.embedding_counts("m").unwrap(), (1, 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_embedding_for_a_message_deleted_meanwhile_is_not_stored() {
+        // Final review, Important: the worker reads a message, waits on the
+        // model, and the conversation is deleted before the vector returns.
+        let (manager, dir) = temp_manager();
+        manager.create_session("gone").unwrap();
+        let id = manager.add_message("gone", "user", "secret plan").unwrap();
+        manager.delete_session("gone").unwrap();
+        manager.store_embedding(id, "m", &[1.0, 0.0]).unwrap();
+        let rows: i64 = manager
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM message_embeddings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            rows, 0,
+            "an orphan vector of deleted content stayed on disk"
+        );
+        assert_eq!(manager.embedding_counts("m").unwrap(), (0, 0));
         let _ = std::fs::remove_dir_all(dir);
     }
 

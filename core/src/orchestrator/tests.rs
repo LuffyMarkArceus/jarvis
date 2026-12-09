@@ -709,3 +709,60 @@ async fn a_spilled_request_carries_no_recall() {
     assert!(!spill.contains("lives in the vault"), "{spill}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn embeddings_never_go_to_a_remote_ollama() {
+    // Final review, Critical: the worker embeds every stored message, so an
+    // Ollama classified as remote (another machine, `locality = "remote"`)
+    // would receive the whole memory, unredacted.
+    let mut config = Config::default();
+    config.model.provider = "ollama".into();
+    config.model.base_url = "http://192.168.1.5:11434".into();
+    config.model.locality = Some("remote".into());
+    assert!(super::embedder_for(&config).is_none(), "declared remote");
+    config.model.locality = None;
+    config.model.base_url = "https://gpu.example.org:11434".into();
+    assert!(super::embedder_for(&config).is_none(), "another host");
+    config.model.base_url = "http://127.0.0.1:11434".into();
+    let local = super::embedder_for(&config).expect("this machine's Ollama embeds");
+    assert_eq!(local.model(), "nomic-embed-text");
+}
+
+/// Answers only after 30 seconds, like a cold model under VRAM pressure.
+struct SlowEmbedder;
+
+#[async_trait::async_trait]
+impl crate::embed::Embedder for SlowEmbedder {
+    fn model(&self) -> &str {
+        "slow"
+    }
+    async fn embed(
+        &self,
+        texts: &[String],
+        _kind: crate::embed::EmbedKind,
+    ) -> crate::error::Result<Vec<Vec<f32>>> {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        Ok(texts.iter().map(|_| vec![1.0]).collect())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_query_embedding_falls_back_to_keywords() {
+    // Final review, Important: every local turn waits for the query's
+    // embedding; a slow model must not hold the turn.
+    let (jarvis, dir) = web_jarvis();
+    let jarvis = jarvis.with_embedder(Some(Arc::new(SlowEmbedder)));
+    let conv = jarvis.new_conversation();
+    let rec = TurnRecorder::new(&conv);
+    let started = tokio::time::Instant::now();
+    let vector = jarvis
+        .query_vector(&rec, "what car do I drive?", false)
+        .await;
+    assert!(vector.is_none(), "it waited for the slow model");
+    assert!(
+        started.elapsed() <= std::time::Duration::from_millis(1500),
+        "{:?}",
+        started.elapsed()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

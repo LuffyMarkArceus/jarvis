@@ -353,14 +353,14 @@ The floor sweep (hybrid):
 | --- | --- | --- | --- | --- |
 | 0.50 | 96.4% | 64.2% | 0.0% | the Rust 1.54 answer, among others |
 | 0.60 | 92.9% | 54.5% | 25.0% | the Rust answer, still |
-| 0.62 | 85.7% | 49.2% | 37.5% | the pantry stock list (a listed near-miss) |
+| 0.62 | 85.7% | 49.2% | 37.5% | the Google Maps message (a listed near-miss) |
 | **0.63** | **78.6%** | **41.2%** | **62.5%** | a definition of a stock exchange |
 | 0.65 | 71.4% | 38.6% | 62.5% | the same |
 | 0.70 | 60.7% | 16.0% | 100.0% | nothing |
 
 **Shipped floor: 0.63**, the highest hit rate at which the real-failure query
 (2026-11-26) returns nothing its query lists as a near-miss. 0.62 had a higher
-hit rate but returned the pantry list. Pollution stays high in absolute terms
+hit rate but returned the Google Maps message. Pollution stays high in absolute terms
 because recall returns up to 3 messages and most queries have one right answer.
 The floor sits close to a cliff (0.61 still returns the Rust answer), so it is
 pinned by `core/tests/recall_eval.rs` in CI.
