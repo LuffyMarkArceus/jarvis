@@ -14,8 +14,8 @@ of the old roadmap is listed in ROADMAP.md under "Not in 1.0".
 | | |
 | --- | --- |
 | Code | Rust workspace (`core`, `cli`, `tui`, `common`) + Python MCP sidecars: about 21.6k lines of production Rust and 16.8k of tests (blank lines and comments excluded), 2.3k of Python |
-| Tests | 812 (`cargo test --workspace`), CI on every push, with real bubblewrap |
-| Evals | 60 cases (`jarvis eval`); qwen2.5:3b 93.3% at 879033f, llama3.2:1b 85.6% and nemotron-3-ultra 96.7% at e0aed78 ([BASELINES](../evals/BASELINES.md)); findings in [docs/findings](findings/) |
+| Tests | 849 (`cargo test --workspace`), CI on every push, with real bubblewrap |
+| Evals | a retrieval eval (`jarvis eval recall`, 36 queries: hybrid recall 78.6% hit, 41% pollution against keyword's 71% and 67%) and 60 cases (`jarvis eval`); qwen2.5:3b 93.3% at 879033f, llama3.2:1b 85.6% and nemotron-3-ultra 96.7% at e0aed78 ([BASELINES](../evals/BASELINES.md)); findings in [docs/findings](findings/) |
 | Models | local: Ollama (qwen2.5:3b by default and for verification, llama3.2:1b for development); remote: OpenRouter free tier (nemotron-3-ultra) |
 | Lessons | 29 entries in the [learning log](learning/README.md) |
 
