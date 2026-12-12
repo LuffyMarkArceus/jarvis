@@ -1,0 +1,181 @@
+# Queries for the retrieval eval. want: messages that should come back; not: ones that must not.
+
+[[query]]
+text = "what car do I drive?"
+want = ["c01m1"]
+not = ["c37m1", "c64m1"]
+
+[[query]]
+text = "what is my pet called?"
+want = ["c02m1", "c02m2", "c02m3"]
+not = ["c38m1", "c50m1"]
+
+[[query]]
+text = "how did my baking go?"
+want = ["c03m1", "c03m2"]
+not = ["c51m1", "c80m1"]
+
+[[query]]
+text = "which instrument am I learning?"
+want = ["c11m1", "c11m2"]
+not = ["c52m1", "c81m1"]
+
+[[query]]
+text = "what language am I studying?"
+want = ["c18m1", "c18m2"]
+not = ["c53m1"]
+
+[[query]]
+text = "what present did I get for my sister?"
+want = ["c12m1"]
+not = ["c41m1", "c68m1"]
+
+[[query]]
+text = "which novel did I want to read?"
+want = ["c25m1"]
+not = []
+
+[[query]]
+text = "how long is the race I am training for?"
+want = ["c16m1"]
+not = ["c54m1", "c39m1"]
+
+[[query]]
+text = "what vegetables are growing outside?"
+want = ["c15m1", "c15m2"]
+not = ["c55m1"]
+
+[[query]]
+text = "what game do I play at weekends?"
+want = ["c27m1"]
+not = ["c40m1", "c56m1"]
+
+[[query]]
+text = "why am I sleeping badly?"
+want = ["c32m1", "c23m1", "c09m2"]
+not = ["c57m1"]
+
+[[query]]
+text = "what did we decide about when to ship?"
+want = ["c30m1"]
+not = ["c58m1"]
+
+[[query]]
+text = "which lentil dish was I cooking?"
+want = ["c28m1", "c28m2"]
+not = []
+
+[[query]]
+text = "is my internet connection reliable?"
+want = ["c13m1", "c13m2"]
+not = ["c60m1"]
+
+[[query]]
+text = "where is the deployment password kept?"
+want = ["c35m1"]
+not = ["c61m1", "c60m1"]
+
+[[query]]
+text = "how do I free disk space from docker?"
+want = ["c21m1", "c21m2"]
+not = ["c62m1", "c62m2"]
+
+[[query]]
+text = "how did I fix the git rebase conflict?"
+want = ["c22m2", "c22m1"]
+not = ["c63m1"]
+
+[[query]]
+text = "why is my laptop battery draining?"
+want = ["c10m1", "c10m2"]
+not = ["c42m1", "c64m1"]
+
+[[query]]
+text = "what lens did I buy?"
+want = ["c29m1", "c29m2"]
+not = ["c43m1", "c65m1"]
+
+[[query]]
+text = "when is the dentist appointment?"
+want = ["c19m1"]
+not = ["c66m1"]
+
+[[query]]
+text = "what is wrong with my bike chain?"
+want = ["c33m1", "c33m2"]
+not = ["c67m1"]
+
+[[query]]
+text = "why was my card declined?"
+want = ["c20m1", "c20m2"]
+not = ["c68m1"]
+
+[[query]]
+text = "what was ICE-9 about?"
+want = ["c06m1", "c06m2", "c06m3"]
+not = ["c45m1", "c45m2"]
+
+[[query]]
+text = "what does PR #42 change?"
+want = ["c07m1", "c07m2"]
+not = ["c44m1", "c44m2"]
+
+[[query]]
+text = "which Rust version is stable?"
+want = ["c04m1"]
+not = ["c46m1"]
+
+[[query]]
+text = "what happened to rust-analyzer?"
+want = ["c04m2"]
+not = []
+
+[[query]]
+text = "what broke in the postgres 16 upgrade?"
+want = ["c31m1", "c31m2"]
+not = ["c47m1"]
+
+[[query]]
+text = "is the 50mm f/1.8 any good?"
+want = ["c29m1", "c29m2"]
+not = []
+
+[[query]]
+text = "and how about the Google stock?"
+want = []
+not = ["c04m1", "c04m2", "c46m1", "c71m1", "c72m1"]
+
+[[query]]
+text = "what is the capital of Peru?"
+want = []
+not = ["c74m1"]
+
+[[query]]
+text = "recommend a good podcast"
+want = []
+not = ["c75m1"]
+
+[[query]]
+text = "how do I fix a leaking tap?"
+want = []
+not = ["c76m1"]
+
+[[query]]
+text = "what is the weather like on Mars?"
+want = []
+not = ["c79m1", "c70m1"]
+
+[[query]]
+text = "tell me a joke"
+want = []
+not = ["c78m1"]
+
+[[query]]
+text = "how many moons does Jupiter have?"
+want = []
+not = ["c73m2"]
+
+[[query]]
+text = "who won the football match last night?"
+want = []
+not = ["c77m1"]

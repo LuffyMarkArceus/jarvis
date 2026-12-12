@@ -653,13 +653,116 @@ fn a_web_turn_gets_no_recall_from_other_conversations() {
     let conv = jarvis.new_conversation();
     let rec = TurnRecorder::new(&conv);
     let input = "what happened to Google stock";
-    let chat = jarvis.with_recall(&rec, input, "base".to_string(), false);
+    let chat = jarvis.with_recall(&rec, input, "base".to_string(), false, None);
     assert!(
         chat.prompt.contains("Google stock fell"),
         "chat still recalls: {}",
         chat.prompt
     );
-    let web = jarvis.with_recall(&rec, input, "base".to_string(), true);
+    let web = jarvis.with_recall(&rec, input, "base".to_string(), true, None);
     assert!(!web.prompt.contains("Google stock fell"), "{}", web.prompt);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_spilled_request_carries_no_recall() {
+    // The owner's decision (2026-11-30): nothing from other conversations
+    // reaches a remote model, including a turn spilled there by a busy GPU.
+    let dir = std::env::temp_dir().join(format!("jarvis-spill-recall-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = Config::default();
+    config.general.data_dir = dir.clone();
+    config.memory.db_path = dir.join("memory.db");
+    config.remote = Some(crate::config::RemoteConfig {
+        model: crate::config::ModelConfig {
+            provider: "openai".into(),
+            base_url: "https://models.example/v1".into(),
+            default_model: "cloud-model".into(),
+            ..crate::config::ModelConfig::default()
+        },
+        ..crate::config::RemoteConfig::default()
+    });
+    let permissions =
+        PermissionManager::with_paths(dir.join("permissions.toml"), dir.join("audit.db")).unwrap();
+    let jarvis =
+        Orchestrator::with_parts(config, Arc::new(crate::eval::ScriptedProvider), permissions)
+            .with_remote(Some(Arc::new(crate::eval::ScriptedProvider)));
+    let memory = jarvis.memory.as_ref().unwrap();
+    memory.create_session("old").unwrap();
+    memory
+        .add_message("old", "user", "the deployment password lives in the vault")
+        .unwrap();
+    let conv = jarvis.new_conversation();
+    let rec = TurnRecorder::new(&conv);
+    let recalled = jarvis.with_recall(
+        &rec,
+        "where is the deployment password?",
+        "base".into(),
+        false,
+        None,
+    );
+    assert!(
+        recalled.prompt.contains("lives in the vault"),
+        "local still recalls"
+    );
+    let (spill, _) = recalled.spill.expect("this turn could spill");
+    assert!(!spill.contains("lives in the vault"), "{spill}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn embeddings_never_go_to_a_remote_ollama() {
+    // Final review, Critical: the worker embeds every stored message, so an
+    // Ollama classified as remote (another machine, `locality = "remote"`)
+    // would receive the whole memory, unredacted.
+    let mut config = Config::default();
+    config.model.provider = "ollama".into();
+    config.model.base_url = "http://192.168.1.5:11434".into();
+    config.model.locality = Some("remote".into());
+    assert!(super::embedder_for(&config).is_none(), "declared remote");
+    config.model.locality = None;
+    config.model.base_url = "https://gpu.example.org:11434".into();
+    assert!(super::embedder_for(&config).is_none(), "another host");
+    config.model.base_url = "http://127.0.0.1:11434".into();
+    let local = super::embedder_for(&config).expect("this machine's Ollama embeds");
+    assert_eq!(local.model(), "nomic-embed-text");
+}
+
+/// Answers only after 30 seconds, like a cold model under VRAM pressure.
+struct SlowEmbedder;
+
+#[async_trait::async_trait]
+impl crate::embed::Embedder for SlowEmbedder {
+    fn model(&self) -> &str {
+        "slow"
+    }
+    async fn embed(
+        &self,
+        texts: &[String],
+        _kind: crate::embed::EmbedKind,
+    ) -> crate::error::Result<Vec<Vec<f32>>> {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        Ok(texts.iter().map(|_| vec![1.0]).collect())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_query_embedding_falls_back_to_keywords() {
+    // Final review, Important: every local turn waits for the query's
+    // embedding; a slow model must not hold the turn.
+    let (jarvis, dir) = web_jarvis();
+    let jarvis = jarvis.with_embedder(Some(Arc::new(SlowEmbedder)));
+    let conv = jarvis.new_conversation();
+    let rec = TurnRecorder::new(&conv);
+    let started = tokio::time::Instant::now();
+    let vector = jarvis
+        .query_vector(&rec, "what car do I drive?", false)
+        .await;
+    assert!(vector.is_none(), "it waited for the slow model");
+    assert!(
+        started.elapsed() <= std::time::Duration::from_millis(1500),
+        "{:?}",
+        started.elapsed()
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

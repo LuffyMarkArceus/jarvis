@@ -372,6 +372,7 @@ async fn handle_request(
                     "last_session": daemon.last_session(),
                     "mode": daemon.default_mode(),
                     "mode_label": daemon.default_mode().label(),
+                    "semantic_recall": daemon.semantic_status().await,
                 }),
             )
         }

@@ -384,6 +384,108 @@ pub fn diff(results: &Path, old: Option<&str>, new: Option<&str>) -> anyhow::Res
     Ok(())
 }
 
+/// `jarvis eval recall`: score recall over the fixed corpus.
+pub async fn recall(
+    dir: &Path,
+    record: bool,
+    sweep: bool,
+    floor: Option<f32>,
+) -> anyhow::Result<()> {
+    use jarvis_core::eval::recall as r;
+    let (corpus, queries) = r::load(dir)?;
+    let recording = dir.join("recall").join("embeddings.json");
+    let defaults = jarvis_core::config::Config::default();
+    if record {
+        let config = jarvis_core::config::Config::load();
+        let live = jarvis_core::embed::OllamaEmbedder::new(
+            &config.model.base_url,
+            &config.model.embedding_model,
+            &config.model.keep_alive,
+        );
+        use jarvis_core::embed::Embedder as _;
+        match live.probe().await {
+            jarvis_core::embed::Availability::Ready => {}
+            other => anyhow::bail!(
+                "cannot record: {:?} (is `ollama pull {}` done?)",
+                other,
+                config.model.embedding_model
+            ),
+        }
+        let n = r::record(&corpus, &queries, &live, &recording).await?;
+        println!(
+            "Recorded {n} embeddings with {} to {}",
+            config.model.embedding_model,
+            recording.display()
+        );
+    }
+    let embedder = r::RecordedEmbedder::load(&recording)?;
+    let limit = defaults.memory.recall_limit;
+    let row = |s: &r::RecallScore| {
+        format!(
+            "{:<8} hit {:>5.1}%  pollution {:>5.1}%  empty correct {:>5.1}%  not-listed returned {}",
+            s.method,
+            s.hit_rate * 100.0,
+            s.pollution * 100.0,
+            s.empty_correct * 100.0,
+            s.not_returned
+        )
+    };
+    if sweep {
+        println!(
+            "Hybrid recall by floor ({} queries, {} messages, limit {limit}):",
+            queries.len(),
+            corpus
+                .conversation
+                .iter()
+                .map(|c| c.message.len())
+                .sum::<usize>()
+        );
+        for step in 0..=10 {
+            let f = 0.30 + 0.05 * step as f32;
+            let run = r::score_recall(&corpus, &queries, &embedder, f, limit).await?;
+            let hybrid = run
+                .scores
+                .iter()
+                .find(|s| s.method == "hybrid")
+                .expect("hybrid");
+            println!("  floor {f:.2}  {}", row(hybrid));
+        }
+        return Ok(());
+    }
+    let floor = floor.unwrap_or(defaults.memory.semantic_floor);
+    let run = r::score_recall(&corpus, &queries, &embedder, floor, limit).await?;
+    println!(
+        "Recall over {} queries, model {}, floor {floor:.2}, limit {limit}:",
+        queries.len(),
+        run.model
+    );
+    for s in &run.scores {
+        println!("  {}", row(s));
+    }
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+    let name = format!(
+        "{stamp}-recall-{}-{}.jsonl",
+        run.model.replace([':', '/'], "_"),
+        git_sha()
+    );
+    let results = dir.join("results");
+    std::fs::create_dir_all(&results)?;
+    let mut out = String::new();
+    for s in &run.scores {
+        out.push_str(&serde_json::to_string(
+            &serde_json::json!({ "kind": "score", "floor": floor, "score": s }),
+        )?);
+        out.push('\n');
+    }
+    for (method, query, got) in &run.returned {
+        out.push_str(&serde_json::to_string(&serde_json::json!({ "kind": "returned", "method": method, "query": query, "returned": got }))?);
+        out.push('\n');
+    }
+    std::fs::write(results.join(&name), out)?;
+    println!("Results: {}", results.join(&name).display());
+    Ok(())
+}
+
 fn merge(record: &mut Value, meta: &Value) {
     if let (Some(record), Some(meta)) = (record.as_object_mut(), meta.as_object()) {
         for (k, v) in meta {

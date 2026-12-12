@@ -22,6 +22,7 @@
 pub mod case;
 pub mod check;
 pub mod diff;
+pub mod recall;
 
 use crate::config::{Config, McpConfig, McpServerConfig};
 use crate::error::{JarvisError, Result};

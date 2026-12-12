@@ -164,6 +164,37 @@ recall_max_chars = 600
 `jarvis recall "<text>"` searches the same index directly, without the filters
 that apply to prompt injection.
 
+### Recall by meaning
+
+With an embedding model installed, recall also finds messages that mean the
+same thing without sharing a word: "what car do I drive?" finds "I bought a
+Corolla last year". Each stored message gets an embedding (in `memory.db`,
+made in the background by the daemon); a question is compared with all of
+them and the result is fused with the keyword search. A **relevance floor**
+drops anything whose meaning is too far from the question, so a shared word
+alone ("stock") no longer pulls in an unrelated answer. A keyword match on an
+exact identifier ("ICE-9", "1.54") is kept whatever its meaning score.
+
+```sh
+ollama pull nomic-embed-text
+```
+
+```toml
+[model]
+embedding_model = "nomic-embed-text"
+
+[memory]
+semantic = true          # false: keyword recall only
+semantic_floor = 0.63    # chosen by `jarvis eval recall --sweep`
+```
+
+Without the model, or with Ollama down, recall is keyword-only exactly as
+before, and `jarvis status` says why (`Semantic recall: off (...)`). Web
+questions and remote requests get no recall at all (see Privacy). How the
+floor was chosen, and why there is no vector database:
+[evals/BASELINES.md](evals/BASELINES.md) (2026-12-08) and
+[docs/findings/why-no-vector-database.md](docs/findings/why-no-vector-database.md).
+
 ## Model providers
 
 Everything above decides *what* to ask; one module decides *how* to ask it.
@@ -235,6 +266,9 @@ otherwise. Requests to a remote provider pass through one check
 * Command output and machine information are asked about.
 * Each message's origin is stored with it, so a file shown last week does
   not leave as "memory".
+* **A remote model sees the conversation you are in, nothing from your other
+  conversations.** Recall from other conversations is for local models only,
+  including when a busy GPU spills a turn to the remote tier.
 * Web searches and fetches leave the machine on **every** tier, so they are
   checked too: a query is redacted, an address carrying a secret or personal
   data is asked about, and a search the model wrote after reading a file is

@@ -486,10 +486,11 @@ async fn a_session_switches_tiers_and_cannot_switch_to_a_missing_one() {
 }
 
 #[tokio::test]
-async fn recalled_memory_the_policy_would_not_send_is_left_out_not_asked_about() {
-    // Recall is optional context: a remote turn drops what may not go,
-    // instead of asking on every question. Found live: every message stored
-    // before labels existed is unknown, so every remote question asked.
+async fn a_remote_request_gets_no_recall_from_other_conversations() {
+    // The owner's decision (2026-11-30, Phase 8): a remote model sees the
+    // conversation you are in and nothing from your other conversations -
+    // not even what the egress policy would allow. Before, allowed memory
+    // went and only the rest was left out.
     let dir = std::env::temp_dir().join(format!("jarvis-recall-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut config = Config::default();
@@ -551,8 +552,8 @@ async fn recalled_memory_the_policy_would_not_send_is_left_out_not_asked_about()
         sent
     );
     assert!(
-        sent.contains("I love the capital of France"),
-        "allowed memory was dropped: {}",
+        !sent.contains("I love the capital of France"),
+        "a remote request carried another conversation: {}",
         sent
     );
     assert_eq!(report.answer, "Paris");

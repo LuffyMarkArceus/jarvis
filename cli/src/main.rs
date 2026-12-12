@@ -325,6 +325,22 @@ enum EvalCommands {
         #[arg(long, default_value = "evals")]
         dir: std::path::PathBuf,
     },
+    /// The retrieval eval: keyword, meaning and hybrid recall over a fixed
+    /// corpus, from recorded embeddings (no model needed).
+    Recall {
+        /// Re-record the embeddings through the configured Ollama model
+        #[arg(long)]
+        record: bool,
+        /// Score hybrid recall at floors 0.30 to 0.80, to choose one
+        #[arg(long)]
+        sweep: bool,
+        /// The relevance floor (default: the shipped `[memory] semantic_floor`)
+        #[arg(long)]
+        floor: Option<f32>,
+        /// Directory holding recall/ and results/
+        #[arg(long, default_value = "evals")]
+        dir: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -583,6 +599,18 @@ async fn main() -> anyhow::Result<()> {
             return eval::diff(&dir.join("results"), old.as_deref(), new.as_deref());
         }
         Commands::Eval {
+            action:
+                Some(EvalCommands::Recall {
+                    record,
+                    sweep,
+                    floor,
+                    dir,
+                }),
+            ..
+        } => {
+            return eval::recall(&dir, record, sweep, floor).await;
+        }
+        Commands::Eval {
             action: None,
             filter,
             repeat,
@@ -716,6 +744,8 @@ async fn main() -> anyhow::Result<()> {
                 daemon.write_pid().await?;
                 // Load the model now, not when the first question arrives.
                 daemon.warm_up_default().await;
+                // Keep stored messages embedded for recall by meaning (8a).
+                daemon.start_embedding();
                 let daemon_arc = std::sync::Arc::new(daemon.clone());
                 let server =
                     jarvis_core::ipc::server::IpcServer::new(daemon_arc, daemon.get_socket_path());
@@ -854,6 +884,9 @@ async fn main() -> anyhow::Result<()> {
                             println!("Tier:     {}", field("tier"));
                             println!("Privacy:  {}", field("privacy"));
                             println!("Last:     {}", field("last_session"));
+                            if let Some(line) = jarvis_common::ipc::semantic_recall_line(&result) {
+                                println!("{line}");
+                            }
                             if let Some(tools) = result.get("tools").and_then(|t| t.as_array()) {
                                 println!();
                                 print_tools(tools);
