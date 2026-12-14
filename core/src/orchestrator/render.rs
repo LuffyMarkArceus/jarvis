@@ -20,6 +20,10 @@ pub(super) const MAX_READ_CHARS: usize = 4000;
 /// Render a compact, model-friendly version of a tool's raw JSON result.
 pub(super) fn compact_output(tool: &str, res: &Value) -> String {
     match tool {
+        "memory.remember" => res["message"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| serde_json::to_string(res).unwrap_or_default()),
         "filesystem.list_dir" => {
             let Some(entries) = res.get("entries").and_then(|e| e.as_array()) else {
                 return serde_json::to_string(res).unwrap_or_default();

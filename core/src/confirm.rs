@@ -145,9 +145,14 @@ pub fn confirmation_prompt(tool: &str, args: &Value) -> String {
         ),
         None => args.clone(),
     };
+    let action = if tool == "memory.remember" {
+        describe_remember(args)
+    } else {
+        describe_action(tool, &call_args)
+    };
     let prompt = format!(
         "Jarvis wants to: {}{}\n\n  tool: {}\n  args: {}",
-        describe_action(tool, &call_args),
+        action,
         if tool == "egress.web" {
             exfiltration_notice(args)
         } else {
@@ -163,6 +168,16 @@ pub fn confirmation_prompt(tool: &str, args: &Value) -> String {
         .map(crate::taint::printable)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A fact exactly as it would be stored; for a replacement, the old text
+/// too (the orchestrator's `_replacing` note).
+fn describe_remember(args: &Value) -> String {
+    let fact = str_arg(args, "fact").unwrap_or("").trim();
+    match (args["replaces"].as_i64(), str_arg(args, "_replacing")) {
+        (Some(n), Some(old)) => format!("Replace fact {n}: {old} → {fact}"),
+        _ => format!("Remember: {fact}"),
+    }
 }
 
 /// Why a fetch of a built address asks: what could have asked for it, what

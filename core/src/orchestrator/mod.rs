@@ -68,6 +68,7 @@ use crate::tools::{
         WriteFileTool,
     },
     parser,
+    remember::RememberTool,
     shell::RunShellTool,
     system::{GetSystemInfoTool, ListProcessesTool},
     ToolRegistry,
@@ -282,6 +283,11 @@ impl Orchestrator {
             }
         };
         let memory = MemoryManager::new(config.clone()).ok();
+        if let Some(memory) = &memory {
+            tools.register(Box::new(RememberTool {
+                memory: memory.clone(),
+            }));
+        }
         let config_slots = config.model.slots;
         Self {
             config,
@@ -780,7 +786,8 @@ impl Orchestrator {
                     args["writes"] = json!(true);
                 }
                 let outcome = self
-                    .execute_call(name.clone(), args, confirm, &[], rec)
+                    // The router's own route: the owner's words, no model.
+                    .execute_call(name.clone(), args, confirm, &[], true, rec)
                     .await;
                 // A confirmation that was denied *because* the user cancelled
                 // is not a tool result worth persisting: the turn never ran.

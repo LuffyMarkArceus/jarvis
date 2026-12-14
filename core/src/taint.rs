@@ -128,6 +128,8 @@ pub fn is_untrusted(label: &Label, policy: &Policy) -> bool {
 pub fn is_action(tool: &str) -> bool {
     match tool {
         "filesystem.write" | "filesystem.edit" | "filesystem.delete" | "shell.run" => true,
+        // A stored fact reaches every later prompt.
+        "memory.remember" => true,
         t if t.starts_with("mcp.search.") || t.starts_with("mcp.fetch.") => false,
         t => t.starts_with("mcp."),
     }
