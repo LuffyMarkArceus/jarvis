@@ -358,6 +358,29 @@ impl Daemon {
         }
     }
 
+    /// `facts.list`: every fact, newest first, with its number.
+    pub fn facts_list(&self) -> Result<serde_json::Value> {
+        let facts: Vec<serde_json::Value> = self
+            .orchestrator
+            .facts()?
+            .iter()
+            .map(|f| serde_json::json!({ "id": f.id, "text": f.text, "shareable": f.shareable }))
+            .collect();
+        Ok(serde_json::json!({ "facts": facts }))
+    }
+
+    pub fn forget_fact(&self, id: i64) -> Result<()> {
+        self.orchestrator.forget_fact(id)
+    }
+
+    pub fn edit_fact(&self, id: i64, text: &str) -> Result<()> {
+        self.orchestrator.edit_fact(id, text)
+    }
+
+    pub fn share_fact(&self, id: i64, shareable: bool) -> Result<()> {
+        self.orchestrator.share_fact(id, shareable)
+    }
+
     pub async fn backfill_memory(&self) -> Result<usize> {
         if let Some(ref mem) = self.memory {
             mem.backfill_fts()
@@ -576,6 +599,82 @@ mod tests {
         daemon.delete_session(&a).await.unwrap();
         assert_eq!(daemon.last_session(), None);
         assert!(daemon.conversation(&a).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ------------------------------------------------------------- facts
+
+    /// A daemon with a scripted model and its own permissions and audit
+    /// log, all under `dir`.
+    fn scripted_daemon(dir: &std::path::Path) -> Daemon {
+        std::fs::create_dir_all(dir).unwrap();
+        let config = test_config(dir);
+        let permissions = crate::permissions::PermissionManager::with_paths(
+            dir.join("permissions.toml"),
+            dir.join("audit.db"),
+        )
+        .unwrap();
+        let orchestrator = Orchestrator::with_parts(
+            config.clone(),
+            Arc::new(crate::eval::ScriptedProvider),
+            permissions,
+        );
+        Daemon::with_orchestrator(config, orchestrator).unwrap()
+    }
+
+    #[tokio::test]
+    async fn facts_can_be_listed_edited_shared_and_forgotten() {
+        let dir = std::env::temp_dir().join(format!("jarvis-daemon-facts-{}", Uuid::new_v4()));
+        let daemon = scripted_daemon(&dir);
+        let id = daemon
+            .memory
+            .as_ref()
+            .unwrap()
+            .add_fact("The owner has one cat", false, None)
+            .unwrap();
+        assert_eq!(
+            daemon.facts_list().unwrap(),
+            serde_json::json!({ "facts": [
+                { "id": id, "text": "The owner has one cat", "shareable": false }
+            ] })
+        );
+        daemon.edit_fact(id, "The owner has two cats").unwrap();
+        daemon.share_fact(id, true).unwrap();
+        let listed = daemon.facts_list().unwrap();
+        assert_eq!(listed["facts"][0]["text"], "The owner has two cats");
+        assert_eq!(listed["facts"][0]["shareable"], true);
+        // Editing keeps what the owner chose about sharing.
+        daemon.edit_fact(id, "The owner has three cats").unwrap();
+        assert_eq!(daemon.facts_list().unwrap()["facts"][0]["shareable"], true);
+        daemon.forget_fact(id).unwrap();
+        assert_eq!(daemon.facts_list().unwrap()["facts"], serde_json::json!([]));
+        // Every change is in the audit log.
+        let audit = crate::permissions::PermissionManager::with_paths(
+            dir.join("permissions.toml"),
+            dir.join("audit.db"),
+        )
+        .unwrap()
+        .get_audit_log(20)
+        .unwrap();
+        let tools: Vec<&str> = audit.iter().map(|e| e.tool.as_str()).collect();
+        for change in ["facts.edit", "facts.share", "facts.forget"] {
+            assert!(tools.contains(&change), "{change} not audited: {tools:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_missing_fact_says_so() {
+        let dir = std::env::temp_dir().join(format!("jarvis-daemon-facts-{}", Uuid::new_v4()));
+        let daemon = scripted_daemon(&dir);
+        for result in [
+            daemon.forget_fact(7),
+            daemon.edit_fact(7, "The owner has two cats"),
+            daemon.share_fact(7, true),
+        ] {
+            let error = result.expect_err("there is no fact 7").to_string();
+            assert!(error.contains("there is no fact 7"), "{error}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

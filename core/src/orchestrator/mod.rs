@@ -321,6 +321,65 @@ impl Orchestrator {
         self.embed_signal.clone()
     }
 
+    /// The owner's facts, newest first (8b).
+    pub fn facts(&self) -> Result<Vec<memory::Fact>> {
+        self.fact_store()?.facts()
+    }
+
+    /// Forget fact `id`. The owner's command: no card, but audited.
+    pub fn forget_fact(&self, id: i64) -> Result<()> {
+        let store = self.fact_store()?;
+        let old = store.facts()?.into_iter().find(|f| f.id == id);
+        store.forget_fact(id)?;
+        self.audit_fact(
+            "facts.forget",
+            json!({ "id": id, "text": old.map(|f| f.text) }),
+        );
+        Ok(())
+    }
+
+    /// Rewrite fact `id`, keeping its number and whether it may be shared.
+    pub fn edit_fact(&self, id: i64, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(JarvisError::Memory("a fact cannot be empty".into()));
+        }
+        let store = self.fact_store()?;
+        let shareable = store
+            .facts()?
+            .into_iter()
+            .find(|f| f.id == id)
+            .map(|f| f.shareable)
+            .ok_or_else(|| JarvisError::Memory(format!("there is no fact {id}")))?;
+        store.replace_fact(id, text, shareable)?;
+        self.audit_fact("facts.edit", json!({ "id": id, "text": text }));
+        Ok(())
+    }
+
+    /// Mark fact `id` as fine (or not) to send to a remote model.
+    pub fn share_fact(&self, id: i64, shareable: bool) -> Result<()> {
+        self.fact_store()?.set_fact_shareable(id, shareable)?;
+        self.audit_fact("facts.share", json!({ "id": id, "shareable": shareable }));
+        Ok(())
+    }
+
+    fn fact_store(&self) -> Result<&MemoryManager> {
+        self.memory
+            .as_ref()
+            .ok_or_else(|| JarvisError::Memory("memory is unavailable".into()))
+    }
+
+    /// A change the owner made to their facts, in the audit log beside the
+    /// tool calls (spec, 8b).
+    fn audit_fact(&self, change: &str, args: Value) {
+        if let Err(e) = self
+            .permissions
+            .log_audit(None, change, &args, "owner", None)
+        {
+            warn!("could not audit {}: {}", change, e);
+        }
+    }
+
     /// The local lane, for status and tests.
     pub fn lane(&self) -> &Arc<crate::lane::LocalLane> {
         &self.lane

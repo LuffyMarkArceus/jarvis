@@ -219,6 +219,11 @@ enum Commands {
         #[command(subcommand)]
         action: PermissionsCommands,
     },
+    /// What Jarvis remembers about you: list, forget, edit, share
+    Facts {
+        #[command(subcommand)]
+        action: Option<FactsCommands>,
+    },
     /// Search memory across all sessions
     Recall {
         query: String,
@@ -372,6 +377,39 @@ enum DaemonCommands {
     Stop,
     /// Check daemon status
     Status,
+}
+
+#[derive(Subcommand)]
+enum FactsCommands {
+    /// Forget fact <n> (numbers from `jarvis facts`)
+    Forget { n: i64 },
+    /// Rewrite fact <n>, keeping its number
+    Edit {
+        n: i64,
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
+    /// Fact <n> may go to the remote model
+    Share { n: i64 },
+    /// Keep fact <n> on this machine only
+    Unshare { n: i64 },
+}
+
+/// The daemon request for `jarvis facts ...`. Every answer is the list.
+fn facts_request(action: Option<FactsCommands>) -> Request {
+    match action {
+        None => Request::new("facts.list", json!({})),
+        Some(FactsCommands::Forget { n }) => Request::new("facts.forget", json!({ "id": n })),
+        Some(FactsCommands::Edit { n, text }) => {
+            Request::new("facts.edit", json!({ "id": n, "text": text.join(" ") }))
+        }
+        Some(FactsCommands::Share { n }) => {
+            Request::new("facts.share", json!({ "id": n, "shareable": true }))
+        }
+        Some(FactsCommands::Unshare { n }) => {
+            Request::new("facts.share", json!({ "id": n, "shareable": false }))
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -1212,6 +1250,17 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         },
+        Commands::Facts { action } => {
+            let response = send_request(facts_request(action)).await?;
+            if !response.ok {
+                eprintln!("Error: {}", response.error.unwrap_or_default());
+                std::process::exit(1);
+            }
+            let result = response.result.unwrap_or_default();
+            for line in jarvis_common::ipc::facts_lines(&result) {
+                println!("{line}");
+            }
+        }
         Commands::Recall { query, limit } => {
             let request = Request::new("memory.recall", json!({"query": query, "limit": limit}));
             match send_request(request).await {
@@ -1610,6 +1659,36 @@ mod tests {
             }
             // Dropped here: the connection closes.
         });
+    }
+
+    /// The request `jarvis <args>` sends for facts.
+    fn facts_request_of(args: &[&str]) -> Request {
+        let cli = Cli::try_parse_from(std::iter::once("jarvis").chain(args.iter().copied()))
+            .expect("parses");
+        match cli.command {
+            Commands::Facts { action } => facts_request(action),
+            _ => panic!("not a facts command"),
+        }
+    }
+
+    #[test]
+    fn facts_commands_become_daemon_requests() {
+        let list = facts_request_of(&["facts"]);
+        assert_eq!(list.method, "facts.list");
+        let forget = facts_request_of(&["facts", "forget", "3"]);
+        assert_eq!(forget.method, "facts.forget");
+        assert_eq!(forget.params, json!({ "id": 3 }));
+        let edit = facts_request_of(&["facts", "edit", "3", "The", "owner", "has", "two", "cats"]);
+        assert_eq!(edit.method, "facts.edit");
+        assert_eq!(
+            edit.params,
+            json!({ "id": 3, "text": "The owner has two cats" })
+        );
+        let share = facts_request_of(&["facts", "share", "1"]);
+        assert_eq!(share.params, json!({ "id": 1, "shareable": true }));
+        let unshare = facts_request_of(&["facts", "unshare", "1"]);
+        assert_eq!(unshare.params, json!({ "id": 1, "shareable": false }));
+        assert!(Cli::try_parse_from(["jarvis", "facts", "forget", "three"]).is_err());
     }
 
     #[tokio::test]

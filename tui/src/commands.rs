@@ -65,6 +65,16 @@ pub const COMMANDS: &[CommandInfo] = &[
         "what this conversation trusts; forget it",
     ),
     c("/recall", "<query>", "search memories across conversations"),
+    c("/facts", "", "what Jarvis remembers about you"),
+    c(
+        "/remember",
+        "<fact>",
+        "remember a fact about you (asks first)",
+    ),
+    c("/fact", "<n> <text>", "rewrite fact n"),
+    c("/forget", "<n>", "forget fact n (asks first)"),
+    c("/share", "<n>", "fact n may go to the remote model"),
+    c("/unshare", "<n>", "keep fact n on this machine only"),
     c("/timing", "", "where the last turn's time went"),
     c("/bad", "[note]", "flag the last answer for review"),
     c("/good", "[note]", "mark the last answer as good"),
@@ -74,6 +84,11 @@ pub const COMMANDS: &[CommandInfo] = &[
     c("/help", "", "keys and commands"),
     c("/quit", "", "leave"),
 ];
+
+/// Listed commands the window sends as a message: the daemon's router
+/// handles them (`/remember X` is the owner's own words, stored after a
+/// card).
+pub const SENT_AS_MESSAGES: &[&str] = &["/remember"];
 
 /// The commands for what was typed (`/mo`): those starting with it first,
 /// then those containing it.
@@ -95,6 +110,10 @@ mod tests {
     fn every_listed_command_parses() {
         for info in COMMANDS {
             let parsed = parse_command(info.name);
+            if SENT_AS_MESSAGES.contains(&info.name) {
+                assert!(parsed.is_none(), "{} must reach the daemon", info.name);
+                continue;
+            }
             assert!(
                 parsed.is_some() && !matches!(parsed, Some(Command::Unknown(_))),
                 "{} is listed but does not parse",
@@ -109,6 +128,12 @@ mod tests {
         // from /help and the menu.
         for name in [
             "/help",
+            "/facts",
+            "/forget",
+            "/fact",
+            "/share",
+            "/unshare",
+            "/remember",
             "/new",
             "/sessions",
             "/switch",

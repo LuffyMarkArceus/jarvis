@@ -633,6 +633,38 @@ async fn handle_request(
                 Err(e) => Response::err(request.id, e.to_string()),
             }
         }
+        // The owner's facts (8b). Not per conversation: no session.
+        "facts.list" => match daemon.facts_list() {
+            Ok(facts) => Response::ok(request.id, facts),
+            Err(e) => Response::err(request.id, e.to_string()),
+        },
+        "facts.forget" | "facts.edit" | "facts.share" => {
+            let Some(id) = request.params.get("id").and_then(|v| v.as_i64()) else {
+                return Response::err(request.id, "Missing 'id' parameter".to_string());
+            };
+            let done = match request.method.as_str() {
+                "facts.forget" => daemon.forget_fact(id),
+                "facts.edit" => match request.params.get("text").and_then(|v| v.as_str()) {
+                    Some(text) => daemon.edit_fact(id, text),
+                    None => {
+                        return Response::err(request.id, "Missing 'text' parameter".to_string())
+                    }
+                },
+                _ => match request.params.get("shareable").and_then(|v| v.as_bool()) {
+                    Some(shareable) => daemon.share_fact(id, shareable),
+                    None => {
+                        return Response::err(
+                            request.id,
+                            "Missing 'shareable' parameter".to_string(),
+                        )
+                    }
+                },
+            };
+            match done.and_then(|()| daemon.facts_list()) {
+                Ok(facts) => Response::ok(request.id, facts),
+                Err(e) => Response::err(request.id, e.to_string()),
+            }
+        }
         "memory.backfill" => match daemon.backfill_memory().await {
             Ok(count) => Response::ok(request.id, serde_json::json!({"indexed": count})),
             Err(e) => Response::err(request.id, e.to_string()),
