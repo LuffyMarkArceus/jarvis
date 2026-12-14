@@ -225,6 +225,16 @@ pub fn route(input: &str) -> Route {
         return Route::Direct;
     }
 
+    // 0. "remember that X" and `/remember X`: the owner's own words, stored
+    //    as typed after a card. No model shapes them, so they may be kept
+    //    even after a web page was read (spec, 8b).
+    if let Some(fact) = remember_request(raw) {
+        return Route::Tool {
+            name: "memory.remember".to_string(),
+            args: json!({ "fact": fact }),
+        };
+    }
+
     // 1. Explicit slash commands.
     if let Some(rest) = raw.strip_prefix('/') {
         if let Some(r) = route_command(rest) {
@@ -370,8 +380,171 @@ pub fn route(input: &str) -> Route {
         return Route::Model;
     }
 
-    // 12. Conversation.
+    // 12. A lasting fact about the owner: the model may propose keeping it
+    //     (the planner offers `memory.remember`); whether it is worth
+    //     keeping is the model's judgement, and the owner's yes.
+    if lasting_statement(raw) {
+        return Route::Model;
+    }
+
+    // 13. Conversation.
     Route::Direct
+}
+
+/// Openings of a statement of a lasting fact about the owner, as words.
+const LASTING: &[&str] = &[
+    "my name is",
+    "call me",
+    "i drive a",
+    "i drive an",
+    "i live in",
+    "i'm moving to",
+    "i am moving to",
+    "i moved to",
+    "i prefer",
+    "i work as",
+    "i work at",
+    "i'm allergic",
+    "i am allergic",
+    "my birthday is",
+];
+
+/// "call me back" is not a name.
+const NOT_A_NAME: &[&str] = &[
+    "back", "later", "tomorrow", "tonight", "when", "at", "if", "in", "on", "after", "before",
+    "again", "now", "soon",
+];
+
+/// What "I have a ..." is a lasting fact about: pets, vehicles, family.
+const KEPT_THINGS: &[&str] = &[
+    "cat",
+    "cats",
+    "dog",
+    "dogs",
+    "kitten",
+    "kittens",
+    "puppy",
+    "puppies",
+    "parrot",
+    "parrots",
+    "rabbit",
+    "rabbits",
+    "hamster",
+    "hamsters",
+    "car",
+    "cars",
+    "bike",
+    "bikes",
+    "motorbike",
+    "motorcycle",
+    "son",
+    "sons",
+    "daughter",
+    "daughters",
+    "kid",
+    "kids",
+    "child",
+    "children",
+    "baby",
+    "brother",
+    "brothers",
+    "sister",
+    "sisters",
+];
+
+const QUESTION_OPENERS: &[&str] = &[
+    "what", "who", "where", "when", "why", "how", "which", "do", "does", "did", "is", "are", "can",
+    "could", "would", "should", "will", "am",
+];
+
+/// Does the owner state a lasting fact about themselves ("my name is Ada",
+/// "I drive a grey Corolla")? Only a trigger: it offers the model a way to
+/// propose keeping it. Not questions, not one-off events ("I drive to work
+/// at 9", "I'm moving the meeting"), and not "remember that ..." (the
+/// owner's own route).
+pub fn lasting_statement(input: &str) -> bool {
+    let raw = input.trim();
+    if raw.ends_with('?') || remember_request(raw).is_some() {
+        return false;
+    }
+    let w = words(&raw.replace('\u{2019}', "'"));
+    if w.first()
+        .is_some_and(|f| QUESTION_OPENERS.contains(&f.as_str()))
+    {
+        return false;
+    }
+    let at = |i: usize, phrase: &[&str]| {
+        phrase
+            .iter()
+            .enumerate()
+            .all(|(k, p)| w.get(i + k).is_some_and(|x| x == p))
+    };
+    for i in 0..w.len() {
+        for phrase in LASTING {
+            let parts: Vec<&str> = phrase.split(' ').collect();
+            if !at(i, &parts) {
+                continue;
+            }
+            if *phrase == "call me" {
+                match w.get(i + 2) {
+                    Some(next) if !NOT_A_NAME.contains(&next.as_str()) => return true,
+                    _ => continue,
+                }
+            }
+            return true;
+        }
+        if at(i, &["i", "have"])
+            && w.iter()
+                .skip(i + 2)
+                .take(3)
+                .any(|x| KEPT_THINGS.contains(&x.as_str()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// `s` without `prefix`, ignoring ASCII case.
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    s.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &s[prefix.len()..])
+}
+
+/// The fact in "remember that X", "please remember X" or `/remember X`, as
+/// typed: trimmed, without a closing "." or "!". Not "remember to ..."
+/// (a reminder) or a question.
+pub fn remember_request(input: &str) -> Option<String> {
+    let raw = input.trim();
+    let fact = if let Some(rest) = raw.strip_prefix("/remember") {
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        rest
+    } else {
+        let mut rest = raw;
+        if let Some(r) = strip_prefix_ci(rest, "jarvis") {
+            rest = r.trim_start_matches([',', ':']).trim_start();
+        }
+        let asked = strip_prefix_ci(rest, "please ");
+        rest = asked.unwrap_or(rest).trim_start();
+        rest = strip_prefix_ci(rest, "remember")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let rest = rest.trim_start();
+        match strip_prefix_ci(rest, "that ") {
+            Some(after) => after,
+            None if asked.is_some() && strip_prefix_ci(rest, "to ").is_none() => rest,
+            None => return None,
+        }
+    };
+    let fact = fact.trim().trim_end_matches(['.', '!']).trim_end();
+    if fact.is_empty() || fact.ends_with('?') {
+        return None;
+    }
+    Some(fact.to_string())
 }
 
 /// Words that suggest the answer must come from the web rather than from
@@ -1666,5 +1839,102 @@ mod real_use_2026_11_26 {
         ] {
             assert!(super::needs_web(q) || super::needs_source(q), "{q}");
         }
+    }
+}
+
+/// Phase 8b: when Jarvis may propose a fact, and the owner's own route.
+#[cfg(test)]
+mod facts {
+    #[test]
+    fn lasting_statements() {
+        for yes in [
+            "my name is Ada",
+            "actually, please call me Grace instead",
+            "I drive a grey Corolla",
+            "I live in Lisbon",
+            "I'm moving to Porto next spring",
+            "I moved to Lisbon last year",
+            "I prefer tea over coffee",
+            "I work as a pilot",
+            "I work at the airport",
+            "I'm allergic to peanuts",
+            "my birthday is on the 3rd of May",
+            "I have a cat called Miso",
+            "I have two dogs",
+        ] {
+            assert!(super::lasting_statement(yes), "{yes}");
+        }
+        for no in [
+            "I drive to work at 9",
+            "I'm moving the meeting to Friday",
+            "what is my name?",
+            "do you know where I live",
+            "call me back later",
+            "can you call me Ada?",
+            "tell me a joke",
+            "I have a question about Rust",
+            "I have a meeting at 3",
+            "I drove to the shop",
+            "remember that I drive a grey Corolla",
+        ] {
+            assert!(!super::lasting_statement(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn remember_requests() {
+        for (input, fact) in [
+            (
+                "remember that I drive a grey Corolla",
+                "I drive a grey Corolla",
+            ),
+            (
+                "Please remember that my cat is called Miso.",
+                "my cat is called Miso",
+            ),
+            ("please remember I take my tea black", "I take my tea black"),
+            ("/remember The owner flies planes", "The owner flies planes"),
+            (
+                "Jarvis, remember that I am left-handed!",
+                "I am left-handed",
+            ),
+        ] {
+            assert_eq!(
+                super::remember_request(input).as_deref(),
+                Some(fact),
+                "{input}"
+            );
+        }
+        for input in [
+            "remember to buy milk",
+            "please remember to call mum",
+            "do you remember my name?",
+            "I remember that day",
+            "remember that?",
+            "/remember",
+            "what did I ask you to remember?",
+        ] {
+            assert_eq!(super::remember_request(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn remember_that_is_routed_to_the_tool_with_the_owners_words() {
+        for input in [
+            "remember that I drive a grey Corolla",
+            "/remember I drive a grey Corolla",
+        ] {
+            assert_eq!(
+                super::route(input),
+                super::Route::Tool {
+                    name: "memory.remember".into(),
+                    args: serde_json::json!({ "fact": "I drive a grey Corolla" }),
+                },
+                "{input}"
+            );
+        }
+        // A lasting statement leaves the call to the model.
+        assert_eq!(super::route("my name is Ada"), super::Route::Model);
+        assert_eq!(super::route("I drive to work at 9"), super::Route::Direct);
     }
 }

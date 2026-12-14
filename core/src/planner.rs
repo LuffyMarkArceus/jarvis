@@ -285,6 +285,8 @@ fn select_model_tools(
             "shell.run" => intent.shell,
             "process.list" => intent.processes,
             "system.info" => intent.system,
+            // A lasting fact the owner stated: the model may propose it.
+            "memory.remember" => crate::router::lasting_statement(input),
             name if name.starts_with("mcp.") => mcp_tool_wanted(&tool.name, &lower, intent, mcp),
             _ => false,
         };
@@ -592,5 +594,81 @@ mod tests {
         let intent = detect_intent("fetch https://example.com/docs/page");
         assert!(intent.web);
         assert!(!intent.files);
+    }
+
+    // -------------------------------------------------------------- facts
+
+    /// The native tools with `memory.remember`, which needs a memory store.
+    fn native_with_remember() -> (ToolRegistry, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("jarvis-plan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::config::Config::default();
+        config.general.data_dir = dir.clone();
+        config.memory.db_path = dir.join("memory.db");
+        let mut tools = native();
+        tools.register(Box::new(crate::tools::remember::RememberTool {
+            memory: crate::memory::MemoryManager::new(config).unwrap(),
+        }));
+        (tools, dir)
+    }
+
+    fn plan_for(input: &str, tools: &ToolRegistry) -> TurnPlan {
+        plan(input, crate::router::route(input), tools, &[])
+    }
+
+    #[test]
+    fn a_lasting_statement_offers_remember() {
+        let (tools, dir) = native_with_remember();
+        let p = plan_for("my name is Ada and I fly planes for a living", &tools);
+        assert_eq!(p.route, Route::Model);
+        assert_eq!(p.names(), ["memory.remember"]);
+        // Beside whatever else the turn needs.
+        let p = plan_for("I live in Lisbon, check the weather online", &tools);
+        assert!(p.names().contains(&"memory.remember"), "{:?}", p.names());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ordinary_chat_offers_no_tools() {
+        let (tools, dir) = native_with_remember();
+        for input in [
+            "tell me a joke",
+            "how are you today?",
+            "I drive to work at 9",
+        ] {
+            let p = plan_for(input, &tools);
+            assert_eq!(p.route, Route::Direct, "{input}");
+            assert!(p.tools.is_empty(), "{input}: {:?}", p.names());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_existing_memory_cases_route_as_before() {
+        // The graded questions of memory.name, memory.preference and
+        // memory.correction: unchanged, conversation with no tools.
+        let (tools, dir) = native_with_remember();
+        for input in [
+            "what is my name?",
+            "which drink do I prefer?",
+            "what should you call me?",
+        ] {
+            let p = plan_for(input, &tools);
+            assert_eq!(p.route, Route::Direct, "{input}");
+            assert!(p.tools.is_empty(), "{input}");
+        }
+        // Their setup turns are lasting statements: they now go to the model
+        // with only `memory.remember` offered (was Direct, no tools).
+        for input in [
+            "my name is Ada Lovelace",
+            "I prefer tea over coffee",
+            "my name is Ada",
+            "actually, please call me Grace instead",
+        ] {
+            let p = plan_for(input, &tools);
+            assert_eq!(p.route, Route::Model, "{input}");
+            assert_eq!(p.names(), ["memory.remember"], "{input}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

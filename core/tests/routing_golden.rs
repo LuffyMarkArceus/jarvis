@@ -49,6 +49,14 @@ const GOLDEN: &[(&str, Expect)] = &[
         "what is inside /etc/hostname",
         Expect::Tool("filesystem.read"),
     ),
+    // ---- facts (8b): the owner's words, or a statement for the model ------
+    (
+        "remember that I drive a grey Corolla",
+        Expect::Tool("memory.remember"),
+    ),
+    ("/remember I fly planes", Expect::Tool("memory.remember")),
+    ("my name is Ada", Expect::Model),
+    ("I drive to work at 9", Expect::Direct),
     ("/list /tmp", Expect::Tool("filesystem.list_dir")),
     ("/read /etc/hostname", Expect::Tool("filesystem.read")),
     (
