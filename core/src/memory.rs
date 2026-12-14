@@ -43,6 +43,18 @@ pub struct Message {
     pub model: Option<String>,
 }
 
+/// The longest fact kept. A fact is a line, not a note, and each must fit
+/// the prompt's facts block with room for others.
+pub const MAX_FACT_CHARS: usize = 200;
+
+/// Why `text` is too long to keep as a fact, if it is.
+pub fn fact_too_long(text: &str) -> Option<String> {
+    let n = text.trim().chars().count();
+    (n > MAX_FACT_CHARS).then(|| {
+        format!("a fact is at most {MAX_FACT_CHARS} characters (this one has {n}): keep the lasting part")
+    })
+}
+
 /// A short, lasting fact about the owner, in the third person ("The owner
 /// drives a grey Corolla"). Stored only on the owner's yes (Phase 8b).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

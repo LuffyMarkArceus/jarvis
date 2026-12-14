@@ -141,10 +141,10 @@ pub enum Decision {
 pub const PLAN_REFUSAL: &str = "Plan mode changes nothing; /go to carry out the plan.";
 
 /// Why a fact the model proposed after untrusted content was not stored,
-/// and how the owner keeps it anyway. `/remember` comes first: the step log
-/// shows only the start of a line.
-pub const REMEMBER_REFUSAL: &str =
-    "Not stored. To keep it, say /remember <fact>: this turn read content Jarvis cannot vouch for.";
+/// and how the owner keeps it anyway, both within the 60 characters the
+/// step log shows. "This conversation": the content may be from an earlier
+/// turn still in the window, or recalled.
+pub const REMEMBER_REFUSAL: &str = "Not stored after untrusted content: say /remember <fact>. This conversation has shown the model content Jarvis cannot vouch for, so a fact it proposes is kept only in your own words.";
 
 /// The decision for `call` under `mode`.
 pub fn decide(mode: &Mode, call: &Call) -> Decision {

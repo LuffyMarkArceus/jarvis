@@ -344,6 +344,9 @@ impl Orchestrator {
         if text.is_empty() {
             return Err(JarvisError::Memory("a fact cannot be empty".into()));
         }
+        if let Some(why) = memory::fact_too_long(text) {
+            return Err(JarvisError::Memory(why));
+        }
         let store = self.fact_store()?;
         let shareable = store
             .facts()?

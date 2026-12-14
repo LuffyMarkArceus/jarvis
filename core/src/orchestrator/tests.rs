@@ -876,6 +876,22 @@ fn the_block_keeps_whole_facts_within_600_characters() {
 }
 
 #[test]
+fn a_fact_that_cannot_fit_does_not_hide_the_others() {
+    // Review, 2026-12-14: the block stopped at the first fact that did not
+    // fit, so one long newest fact left the model knowing nothing.
+    let facts = [
+        fact(2, &"x".repeat(700), false),
+        fact(1, "The owner has a cat called Miso", false),
+    ];
+    let block = facts_block(&facts, false).expect("the cat still fits");
+    assert!(
+        block.contains("- (1) The owner has a cat called Miso"),
+        "{block}"
+    );
+    assert!(!block.contains("xxx"), "{block}");
+}
+
+#[test]
 fn a_web_turn_gets_no_facts() {
     // The facts block counts as private: on a web turn every search would
     // ask for confirmation (spec, 8b).
@@ -1178,8 +1194,12 @@ async fn a_fact_proposed_after_reading_a_page_is_refused_and_says_how_to_keep_it
     );
     assert_eq!(picks.asked(), 0, "no card was shown");
     assert!(jarvis.memory.as_ref().unwrap().facts().unwrap().is_empty());
+    // The step log shows 60 characters: why, and how to keep it anyway.
     let detail = step_detail(&jarvis, &outcome);
+    assert!(detail.contains("untrusted content"), "{detail}");
     assert!(detail.contains("/remember"), "{detail}");
+    // The content may have been read in an earlier turn, or recalled.
+    assert!(!outcome.output.contains("this turn"), "{}", outcome.output);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1269,6 +1289,54 @@ async fn a_missing_fact_number_says_how_to_store_it_as_new() {
         "{}",
         outcome.output
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_step_names_the_fact_it_would_store() {
+    use super::execute::describe_step;
+    let new = json!({ "fact": "The owner has two cats" });
+    assert_eq!(
+        describe_step("memory.remember", &new),
+        "remembering: The owner has two cats"
+    );
+    let replacing = json!({ "fact": "The owner has three cats", "replaces": 3, "_replacing": "The owner has two cats" });
+    assert_eq!(
+        describe_step("memory.remember", &replacing),
+        "replacing fact 3: The owner has two cats → The owner has three cats"
+    );
+}
+
+#[tokio::test]
+async fn a_fact_over_the_length_limit_fails_before_the_card() {
+    let (jarvis, dir) = remember_jarvis();
+    let conv = jarvis.new_conversation();
+    let picks = Picks::new(Some('y'));
+    let long = format!("The owner {}", "likes many things ".repeat(15));
+    let outcome = propose(&jarvis, &conv, json!({ "fact": long }), false, &picks).await;
+    assert_eq!(outcome.status, OutcomeStatus::Failed, "{}", outcome.output);
+    assert!(
+        outcome.output.contains("at most 200 characters"),
+        "{}",
+        outcome.output
+    );
+    assert_eq!(picks.asked(), 0, "no card for a fact that cannot be kept");
+    assert!(jarvis.facts().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn an_edit_over_the_length_limit_is_refused_and_changes_nothing() {
+    let (jarvis, dir) = remember_jarvis();
+    let id = jarvis
+        .memory
+        .as_ref()
+        .unwrap()
+        .add_fact("The owner has a cat", false, None)
+        .unwrap();
+    let err = jarvis.edit_fact(id, &"y".repeat(201)).unwrap_err();
+    assert!(err.to_string().contains("at most 200 characters"), "{err}");
+    assert_eq!(jarvis.facts().unwrap()[0].text, "The owner has a cat");
     let _ = std::fs::remove_dir_all(dir);
 }
 

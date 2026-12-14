@@ -62,7 +62,18 @@ pub(super) fn describe_step(tool: &str, args: &Value) -> String {
             format!("running: {}", command)
         }
         "system.info" | "process.list" => "checking the system".to_string(),
-        "memory.remember" => "remembering a fact".to_string(),
+        // The text itself: `/approve` lists what it would store, and the
+        // owner's yes there is the only one it gets.
+        "memory.remember" => {
+            let fact = crate::taint::printable(args["fact"].as_str().unwrap_or("").trim());
+            match (args["replaces"].as_i64(), args["_replacing"].as_str()) {
+                (Some(n), Some(old)) => format!(
+                    "replacing fact {n}: {} → {fact}",
+                    crate::taint::printable(old)
+                ),
+                _ => format!("remembering: {fact}"),
+            }
+        }
         t if t.starts_with("mcp.search.") => "searching the web".to_string(),
         t if t.starts_with("mcp.fetch.") => match args["url"].as_str() {
             Some(url) => format!("reading {}", host_of(url)),
@@ -409,7 +420,13 @@ impl Orchestrator {
             };
         }
         if name == remember::NAME {
-            if let Err(why) = self.note_replaced_fact(&mut args) {
+            // Both fail before the card: nobody is asked about a fact that
+            // cannot be kept.
+            let checked = match crate::memory::fact_too_long(args["fact"].as_str().unwrap_or("")) {
+                Some(why) => Err(why),
+                None => self.note_replaced_fact(&mut args),
+            };
+            if let Err(why) = checked {
                 return ToolOutcome {
                     output: format!("Tool {} was not run: {}.", name, why),
                     name,

@@ -57,7 +57,7 @@ const FACTS_MAX_CHARS: usize = 600;
 /// What the owner has told Jarvis about themselves, newest first, each with
 /// its number so the model can propose replacing one. A remote request gets
 /// only the facts the owner marked shareable. Whole facts only: one that
-/// would cross the budget is left out, with every older one.
+/// would cross the budget is left out, and older ones that still fit go in.
 pub(crate) fn facts_block(facts: &[crate::memory::Fact], remote: bool) -> Option<String> {
     let mut block = String::from("What the owner has told you about themselves:\n");
     let header = block.chars().count();
@@ -66,7 +66,7 @@ pub(crate) fn facts_block(facts: &[crate::memory::Fact], remote: bool) -> Option
         let line = format!("- ({}) {}\n", fact.id, fact.text);
         let len = line.chars().count();
         if used + len > FACTS_MAX_CHARS {
-            break;
+            continue;
         }
         used += len;
         block.push_str(&line);
