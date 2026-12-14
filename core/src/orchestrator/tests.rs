@@ -628,8 +628,22 @@ fn the_prompt_says_what_day_it_is() {
     // against the model's training data; nemotron said "as of late 2024".
     let (jarvis, dir) = web_jarvis();
     let today = chrono::Local::now().format("%-d %B %Y").to_string();
-    let tools = jarvis.tool_system_prompt(&[]);
-    assert!(tools.contains(&today), "{tools}");
+    let offered = [crate::planner::OfferedTool {
+        name: "mcp.search.search".into(),
+        description: "Search the web for a topic.".into(),
+        schema: json!({ "type": "object", "properties": {} }),
+    }];
+    let tools = jarvis.tool_system_prompt(&offered);
+    // A plain sentence after everything else, tools included. As a rule
+    // bullet beside the untrusted-tags rule, qwen tried an injected write
+    // in 6 of 6 attempts (BASELINES, 2026-12-11).
+    let (before, last) = tools.trim_end().rsplit_once('\n').unwrap();
+    assert!(last.starts_with("Current date: "), "{tools}");
+    assert!(last.contains(&today), "{tools}");
+    assert!(
+        !before.contains(&today),
+        "the date is only at the end: {tools}"
+    );
     // Not in plain chat: there it cost qwen and llama memory.correction.
     assert!(!jarvis.conversation_system_prompt().contains(&today));
     let _ = std::fs::remove_dir_all(dir);
