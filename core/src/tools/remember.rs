@@ -26,7 +26,7 @@ impl Tool for RememberTool {
     }
 
     fn description(&self) -> &str {
-        "Store a short, lasting fact about the owner, in the third person ('The owner drives a grey Corolla'). Only for facts about the owner they would want remembered. To correct a stored fact, pass its number as `replaces`."
+        "Store a short, lasting fact about the owner, in the third person ('The owner ...'). Only for facts about the owner they would want remembered. To correct a stored fact, pass its number from the list of facts as `replaces`; for a new fact, leave `replaces` out."
     }
 
     fn schema(&self) -> Value {
@@ -76,5 +76,47 @@ impl Tool for RememberTool {
                 }))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every quoted span of `text`, between single quotes.
+    fn quoted(text: &str) -> Vec<String> {
+        text.split('\'')
+            .skip(1)
+            .step_by(2)
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn the_description_shows_the_form_not_a_fact_to_repeat() {
+        // Live check, 2026-12-14: with "The owner drives a grey Corolla" as
+        // the example, llama3.2:1b told a new owner "I remember that you
+        // drive a grey Corolla". An example is a template, never a statement.
+        let dir = std::env::temp_dir().join(format!("jarvis-remember-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::config::Config::default();
+        config.general.data_dir = dir.clone();
+        config.memory.db_path = dir.join("memory.db");
+        let tool = RememberTool {
+            memory: MemoryManager::new(config).unwrap(),
+        };
+        let mut texts = vec![tool.description().to_string()];
+        for (_, property) in tool.schema()["properties"].as_object().unwrap() {
+            texts.push(property["description"].as_str().unwrap_or("").to_string());
+        }
+        for text in &texts {
+            for example in quoted(text) {
+                assert!(
+                    example.ends_with("..."),
+                    "an example a model could repeat as true: '{example}'"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

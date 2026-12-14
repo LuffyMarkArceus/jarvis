@@ -627,7 +627,14 @@ impl Orchestrator {
             .unwrap_or_default()
             .into_iter()
             .find(|f| f.id == id)
-            .ok_or_else(|| format!("there is no fact {id}"))?;
+            // A small model fills in `replaces` unasked (live check,
+            // 2026-12-14): say how to keep the fact anyway.
+            .ok_or_else(|| {
+                format!(
+                    "there is no fact {id}; to store it as a new fact, call {} again without `replaces`",
+                    remember::NAME
+                )
+            })?;
         args["_replacing"] = json!(old.text);
         Ok(())
     }

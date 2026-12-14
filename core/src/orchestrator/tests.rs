@@ -1256,6 +1256,23 @@ async fn replacing_a_missing_fact_fails_before_the_card() {
 }
 
 #[tokio::test]
+async fn a_missing_fact_number_says_how_to_store_it_as_new() {
+    // Live check, 2026-12-14: llama3.2:1b passed `replaces: 1` with no fact
+    // stored, the call failed, and the answer claimed it had remembered.
+    let (jarvis, dir) = remember_jarvis();
+    let conv = jarvis.new_conversation();
+    let picks = Picks::new(Some('y'));
+    let args = json!({ "fact": "The owner's name is Ada", "replaces": 1 });
+    let outcome = propose(&jarvis, &conv, args, false, &picks).await;
+    assert!(
+        outcome.output.contains("again without `replaces`"),
+        "{}",
+        outcome.output
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn allow_all_still_shows_the_card() {
     let (jarvis, dir) = remember_jarvis();
     let conv = jarvis.new_conversation();
