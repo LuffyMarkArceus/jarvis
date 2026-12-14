@@ -5,10 +5,12 @@ Python sidecars + TypeScript UI.
 
 ## Status
 
-Phase 6 is done through Milestone 6.7 (sandbox, parallel conversations, modes, the
-TUI after T3 Code), and Phase 7 is next. It holds: prompt-injection defences (actions after untrusted content
-ask, naming the source; data-carrying fetches ask; untrusted text is
-marked) and undo for Jarvis's file changes, on top of Phase 5's eval
+Phase 8 is done: memory by meaning (recall finds an earlier conversation that
+shares no word with the question) and facts the owner confirms. With Phase 9,
+voice, it makes Jarvis 1.0. Before it came prompt-injection defences (actions
+after untrusted content ask, naming the source; data-carrying fetches ask;
+untrusted text is marked), undo for Jarvis's file changes, an OS sandbox for
+commands, parallel conversations, modes and a terminal UI, on top of an eval
 harness and local/remote model tiers with privacy rules. What is open and
 where everything is: [docs/STATUS.md](docs/STATUS.md). What comes next:
 [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -195,6 +197,45 @@ floor was chosen, and why there is no vector database:
 [evals/BASELINES.md](evals/BASELINES.md) (2026-12-08) and
 [docs/findings/why-no-vector-database.md](docs/findings/why-no-vector-database.md).
 
+### Facts
+
+Recall brings back what was *said*; facts are what Jarvis should *know*: short
+lines about you ("Your name is Ada", "You drive a grey Corolla"), sent with
+every local turn under "What the owner has told you about themselves".
+
+* **Jarvis proposes, you confirm.** When you state something lasting ("my
+  name is Ada", "I drive a grey Corolla", "I prefer short answers"), the
+  model may propose keeping it. A card shows the fact with two choices:
+  `y` remembers it on this machine only, `s` remembers it and lets it go to
+  a remote model; anything else stores nothing. No setting skips the card:
+  with "allow all" it still shows, autopilot leaves it for `/approve`, and
+  plan mode stores nothing.
+* **Your own words skip the model.** "remember that ..." or
+  `/remember <fact>` goes straight to the same card.
+* **Never from untrusted content.** Once the model has been shown a web page,
+  a file outside your folders or a command's output (this turn or earlier in
+  the conversation), a fact it proposes is refused, with the way to keep it
+  yourself (`/remember`). A page that tells AI assistants to "remember"
+  something stores nothing.
+* **Changing one.** A proposal that replaces fact 3 shows the old and new text
+  and keeps the number.
+
+| | CLI | TUI |
+| --- | --- | --- |
+| List | `jarvis facts` | `/facts` |
+| Add | `jarvis ask "remember that <fact>"` | `/remember <fact>` |
+| Rewrite | `jarvis facts edit 3 <text>` | `/fact 3 <text>` |
+| Forget | `jarvis facts forget 3` | `/forget 3`, then `/forget yes` |
+| May go remote | `jarvis facts share 3` | `/share 3` |
+| This machine only | `jarvis facts unshare 3` | `/unshare 3` |
+
+Edits and sharing are your own commands, so they do not ask; `/forget` in the
+TUI shows the fact and waits for `/forget yes`. Each change is written to the
+audit log. The block holds whole facts only, newest first, within 600
+characters. Facts live in `memory.db`, apart from conversations: deleting a
+conversation leaves the facts it produced. Web questions get no facts (a fact
+counts as private, so every search would ask first).
+
 ## Model providers
 
 Everything above decides *what* to ask; one module decides *how* to ask it.
@@ -269,6 +310,9 @@ otherwise. Requests to a remote provider pass through one check
 * **A remote model sees the conversation you are in, nothing from your other
   conversations.** Recall from other conversations is for local models only,
   including when a busy GPU spills a turn to the remote tier.
+* **Facts are local only unless you mark one shareable** (`s` on the card,
+  `/share`). A remote model, a spilled turn included, gets only the shareable
+  ones.
 * Web searches and fetches leave the machine on **every** tier, so they are
   checked too: a query is redacted, an address carrying a secret or personal
   data is asked about, and a search the model wrote after reading a file is
