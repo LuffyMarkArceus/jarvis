@@ -43,6 +43,19 @@ pub struct Message {
     pub model: Option<String>,
 }
 
+/// A short, lasting fact about the owner, in the third person ("The owner
+/// drives a grey Corolla"). Stored only on the owner's yes (Phase 8b).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fact {
+    pub id: i64,
+    pub text: String,
+    /// The owner marked it as fine to send to a remote model.
+    pub shareable: bool,
+    /// The conversation it was proposed in, if any.
+    pub source_session: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone)]
 pub struct MemoryManager {
     conn: Arc<Mutex<Connection>>,
@@ -102,6 +115,7 @@ impl MemoryManager {
         Self::add_label_column(&conn)?;
         Self::add_conversation_columns(&conn)?;
         Self::add_embeddings_table(&conn)?;
+        Self::add_facts_table(&conn)?;
         Self::repair_fts_triggers(&conn)
     }
 
@@ -137,6 +151,22 @@ impl MemoryManager {
              AFTER DELETE ON messages BEGIN
                  DELETE FROM message_embeddings WHERE message_id = old.id;
              END;",
+        )
+        .map_err(|e| JarvisError::Memory(format!("Migration failed: {}", e)))
+    }
+
+    /// Phase 8b: facts about the owner. Not tied to messages: deleting a
+    /// conversation leaves the facts proposed in it.
+    fn add_facts_table(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS facts (
+                 id INTEGER PRIMARY KEY,
+                 text TEXT NOT NULL,
+                 shareable INTEGER NOT NULL DEFAULT 0,
+                 source_session TEXT,
+                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+             );",
         )
         .map_err(|e| JarvisError::Memory(format!("Migration failed: {}", e)))
     }
@@ -509,6 +539,84 @@ impl MemoryManager {
         .map_err(|e| JarvisError::Memory(format!("Failed to delete messages: {}", e)))?;
         conn.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])
             .map_err(|e| JarvisError::Memory(format!("Failed to delete session: {}", e)))?;
+        Ok(())
+    }
+
+    /// Store a fact the owner said yes to. Returns its number.
+    pub fn add_fact(
+        &self,
+        text: &str,
+        shareable: bool,
+        source_session: Option<&str>,
+    ) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let now = fact_time();
+        conn.execute(
+            "INSERT INTO facts (text, shareable, source_session, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![text, shareable, source_session, now],
+        )
+        .map_err(|e| JarvisError::Memory(format!("Failed to store fact: {}", e)))?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Every fact, the most recently stored or replaced first.
+    pub fn facts(&self) -> Result<Vec<Fact>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, text, shareable, source_session, updated_at FROM facts
+                 ORDER BY updated_at DESC, id DESC",
+            )
+            .map_err(|e| JarvisError::Memory(format!("Failed to read facts: {}", e)))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Fact {
+                    id: row.get(0)?,
+                    text: row.get(1)?,
+                    shareable: row.get(2)?,
+                    source_session: row.get(3)?,
+                    updated_at: parse_timestamp(&row.get::<_, String>(4)?),
+                })
+            })
+            .map_err(|e| JarvisError::Memory(format!("Failed to read facts: {}", e)))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| JarvisError::Memory(format!("Failed to read facts: {}", e)))
+    }
+
+    /// Replace fact `id`'s text, keeping its number. It becomes the newest.
+    pub fn replace_fact(&self, id: i64, text: &str, shareable: bool) -> Result<()> {
+        self.change_fact(
+            id,
+            "UPDATE facts SET text = ?2, shareable = ?3, updated_at = ?4 WHERE id = ?1",
+            params![id, text, shareable, fact_time()],
+        )
+    }
+
+    pub fn forget_fact(&self, id: i64) -> Result<()> {
+        self.change_fact(id, "DELETE FROM facts WHERE id = ?1", params![id])
+    }
+
+    /// Mark fact `id` as fine (or not) to send to a remote model. Its age is
+    /// unchanged: sharing is not a new fact.
+    pub fn set_fact_shareable(&self, id: i64, shareable: bool) -> Result<()> {
+        self.change_fact(
+            id,
+            "UPDATE facts SET shareable = ?2 WHERE id = ?1",
+            params![id, shareable],
+        )
+    }
+
+    /// Run a statement on one fact; a number with no fact is an error the
+    /// owner can read, not a silent no-op.
+    fn change_fact(&self, id: i64, sql: &str, args: &[&dyn rusqlite::ToSql]) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn
+            .execute(sql, args)
+            .map_err(|e| JarvisError::Memory(format!("Failed to change fact {id}: {}", e)))?;
+        if changed == 0 {
+            return Err(JarvisError::Memory(format!("there is no fact {id}")));
+        }
         Ok(())
     }
 
@@ -1100,6 +1208,12 @@ pub struct SessionInfo {
 /// SQLite's `CURRENT_TIMESTAMP` writes `YYYY-MM-DD HH:MM:SS` in UTC, which is
 /// not RFC3339. Accepting both formats keeps relative ages honest: a memory
 /// from last month must not read as "just now".
+/// A fact's timestamp: sub-second, so a fact stored or replaced a moment
+/// after another still sorts as newer.
+fn fact_time() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
 fn parse_timestamp(text: &str) -> DateTime<Utc> {
     if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
         return parsed.with_timezone(&Utc);
@@ -1681,6 +1795,113 @@ mod tests {
         let memory = MemoryManager::new(config).unwrap();
         memory.add_message("a", "user", "hello").unwrap();
         memory.delete_session("a").unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // ----------------------------------------------------------------- facts
+
+    #[test]
+    fn facts_migrate_twice() {
+        let (manager, dir) = temp_manager();
+        manager
+            .add_fact("The owner drives a grey Corolla", false, None)
+            .unwrap();
+        let config = manager.config.clone();
+        drop(manager);
+        let again = MemoryManager::new(config).expect("second start migrates nothing");
+        assert_eq!(again.facts().unwrap().len(), 1, "facts survive a restart");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_fact_is_stored_and_listed_newest_first() {
+        let (manager, dir) = temp_manager();
+        let car = manager
+            .add_fact("The owner drives a grey Corolla", false, Some("s1"))
+            .unwrap();
+        let cat = manager
+            .add_fact("The owner has a cat called Miso", true, None)
+            .unwrap();
+        let facts = manager.facts().unwrap();
+        assert_eq!(facts.iter().map(|f| f.id).collect::<Vec<_>>(), [cat, car]);
+        assert_eq!(facts[0].text, "The owner has a cat called Miso");
+        assert!(facts[0].shareable);
+        assert_eq!(facts[0].source_session, None);
+        assert!(!facts[1].shareable);
+        assert_eq!(facts[1].source_session.as_deref(), Some("s1"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn replacing_a_fact_keeps_its_number() {
+        let (manager, dir) = temp_manager();
+        let cat = manager
+            .add_fact("The owner has one cat", false, None)
+            .unwrap();
+        let car = manager
+            .add_fact("The owner drives a grey Corolla", false, None)
+            .unwrap();
+        manager
+            .replace_fact(cat, "The owner has two cats", true)
+            .unwrap();
+        let facts = manager.facts().unwrap();
+        assert_eq!(facts.len(), 2);
+        // The replacement is the newest fact, under its old number.
+        assert_eq!(facts[0].id, cat);
+        assert_eq!(facts[0].text, "The owner has two cats");
+        assert!(facts[0].shareable);
+        assert_eq!(facts[1].id, car);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn forgetting_or_replacing_a_missing_fact_is_a_clear_error() {
+        let (manager, dir) = temp_manager();
+        manager
+            .add_fact("The owner has one cat", false, None)
+            .unwrap();
+        let before = manager.facts().unwrap();
+        for result in [
+            manager.forget_fact(7),
+            manager.replace_fact(7, "The owner has two cats", false),
+            manager.set_fact_shareable(7, true),
+        ] {
+            let error = result.expect_err("there is no fact 7").to_string();
+            assert!(error.contains("there is no fact 7"), "{error}");
+        }
+        let after = manager.facts().unwrap();
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after[0].text, before[0].text);
+        assert_eq!(after[0].shareable, before[0].shareable);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sharing_is_toggled() {
+        let (manager, dir) = temp_manager();
+        let id = manager
+            .add_fact("The owner has one cat", false, None)
+            .unwrap();
+        manager.set_fact_shareable(id, true).unwrap();
+        assert!(manager.facts().unwrap()[0].shareable);
+        manager.set_fact_shareable(id, false).unwrap();
+        assert!(!manager.facts().unwrap()[0].shareable);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deleting_a_conversation_leaves_its_facts() {
+        // A fact belongs to the owner, not to the conversation it came from.
+        let (manager, dir) = temp_manager();
+        manager.create_session("s1").unwrap();
+        manager
+            .add_message("s1", "user", "I drive a grey Corolla")
+            .unwrap();
+        manager
+            .add_fact("The owner drives a grey Corolla", false, Some("s1"))
+            .unwrap();
+        manager.delete_session("s1").unwrap();
+        assert_eq!(manager.facts().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
