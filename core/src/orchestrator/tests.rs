@@ -780,3 +780,190 @@ async fn a_slow_query_embedding_falls_back_to_keywords() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ------------------------------------------------------------------ facts
+
+fn fact(id: i64, text: &str, shareable: bool) -> crate::memory::Fact {
+    crate::memory::Fact {
+        id,
+        text: text.into(),
+        shareable,
+        source_session: None,
+        updated_at: chrono::Utc::now(),
+    }
+}
+
+/// Newest first, as `MemoryManager::facts` returns them.
+fn cat_and_car() -> [crate::memory::Fact; 2] {
+    [
+        fact(2, "The owner has a cat called Miso", false),
+        fact(1, "The owner drives a grey Corolla", true),
+    ]
+}
+
+#[test]
+fn the_facts_block_lists_facts_with_their_numbers() {
+    let block = facts_block(&cat_and_car(), false).unwrap();
+    assert!(
+        block.starts_with("What the owner has told you about themselves:\n"),
+        "{block}"
+    );
+    assert!(
+        block.contains("- (2) The owner has a cat called Miso\n"),
+        "{block}"
+    );
+    assert!(
+        block.contains("- (1) The owner drives a grey Corolla\n"),
+        "{block}"
+    );
+    assert!(
+        block.find("(2)").unwrap() < block.find("(1)").unwrap(),
+        "newest first"
+    );
+    assert_eq!(facts_block(&[], false), None);
+}
+
+#[test]
+fn a_remote_block_holds_only_shareable_facts() {
+    let block = facts_block(&cat_and_car(), true).unwrap();
+    assert!(block.contains("Corolla"), "{block}");
+    assert!(
+        !block.contains("Miso"),
+        "a local-only fact went remote: {block}"
+    );
+    let only_local = [fact(2, "The owner has a cat called Miso", false)];
+    assert_eq!(facts_block(&only_local, true), None);
+}
+
+#[test]
+fn the_block_keeps_whole_facts_within_600_characters() {
+    // Thirty facts of 50 characters each, 1,500 in all; 30 is the newest.
+    let facts: Vec<_> = (1..=30)
+        .rev()
+        .map(|n| {
+            fact(
+                n,
+                &format!("The owner noted fact number {n:02}{}", ".".repeat(20)),
+                false,
+            )
+        })
+        .collect();
+    let block = facts_block(&facts, false).unwrap();
+    assert!(
+        block.chars().count() <= 600,
+        "{} characters",
+        block.chars().count()
+    );
+    let lines: Vec<&str> = block.lines().skip(1).collect();
+    assert!(!lines.is_empty());
+    for (i, line) in lines.iter().enumerate() {
+        let n = 30 - i as i64;
+        assert_eq!(
+            *line,
+            format!(
+                "- ({n}) The owner noted fact number {n:02}{}",
+                ".".repeat(20)
+            ),
+            "whole facts, newest first"
+        );
+    }
+    // As many as fit: the next fact would have gone over.
+    let next = format!("- ({}) {}\n", 30 - lines.len(), facts[lines.len()].text);
+    assert!(
+        block.chars().count() + next.chars().count() > 600,
+        "{block}"
+    );
+}
+
+#[test]
+fn a_web_turn_gets_no_facts() {
+    // The facts block counts as private: on a web turn every search would
+    // ask for confirmation (spec, 8b).
+    let (jarvis, dir) = web_jarvis();
+    let memory = jarvis.memory.as_ref().unwrap();
+    memory
+        .add_fact("The owner lives near the sea", false, None)
+        .unwrap();
+    let conv = jarvis.new_conversation();
+    let rec = TurnRecorder::new(&conv);
+    let web = jarvis.with_recall(&rec, "what is the weather?", "base".into(), true, None);
+    assert!(!web.prompt.contains("near the sea"), "{}", web.prompt);
+    assert!(!web.label.origins.contains(&crate::egress::Origin::Memory));
+    let chat = jarvis.with_recall(&rec, "what is the weather?", "base".into(), false, None);
+    assert!(chat.prompt.contains("near the sea"), "{}", chat.prompt);
+    assert!(chat.label.origins.contains(&crate::egress::Origin::Memory));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_spilled_request_gets_only_shareable_facts() {
+    let dir = std::env::temp_dir().join(format!("jarvis-spill-facts-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = Config::default();
+    config.general.data_dir = dir.clone();
+    config.memory.db_path = dir.join("memory.db");
+    config.remote = Some(crate::config::RemoteConfig {
+        model: crate::config::ModelConfig {
+            provider: "openai".into(),
+            base_url: "https://models.example/v1".into(),
+            default_model: "cloud-model".into(),
+            ..crate::config::ModelConfig::default()
+        },
+        ..crate::config::RemoteConfig::default()
+    });
+    let permissions =
+        PermissionManager::with_paths(dir.join("permissions.toml"), dir.join("audit.db")).unwrap();
+    let jarvis =
+        Orchestrator::with_parts(config, Arc::new(crate::eval::ScriptedProvider), permissions)
+            .with_remote(Some(Arc::new(crate::eval::ScriptedProvider)));
+    let memory = jarvis.memory.as_ref().unwrap();
+    memory
+        .add_fact("The owner drives a grey Corolla", true, None)
+        .unwrap();
+    memory
+        .add_fact("The owner has a cat called Miso", false, None)
+        .unwrap();
+    let conv = jarvis.new_conversation();
+    let rec = TurnRecorder::new(&conv);
+    let recalled = jarvis.with_recall(&rec, "hello", "base".into(), false, None);
+    assert!(recalled.prompt.contains("Corolla") && recalled.prompt.contains("Miso"));
+    let (spill, label) = recalled.spill.expect("this turn could spill");
+    assert!(spill.contains("Corolla"), "{spill}");
+    assert!(
+        !spill.contains("Miso"),
+        "a local-only fact would spill: {spill}"
+    );
+    assert!(label.origins.contains(&crate::egress::Origin::Memory));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_local_turn_sends_every_fact() {
+    let dir = std::env::temp_dir().join(format!("jarvis-local-facts-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = Config::default();
+    config.general.data_dir = dir.clone();
+    config.memory.db_path = dir.join("memory.db");
+    let permissions =
+        PermissionManager::with_paths(dir.join("permissions.toml"), dir.join("audit.db")).unwrap();
+    let model = Arc::new(crate::eval::RecordingProvider::replying("Hello, Ada."));
+    let jarvis = Orchestrator::with_parts(config, model.clone(), permissions);
+    let memory = jarvis.memory.as_ref().unwrap();
+    memory
+        .add_fact("The owner is called Ada", false, None)
+        .unwrap();
+    memory
+        .add_fact("The owner flies planes for a living", true, None)
+        .unwrap();
+    let conv = jarvis.new_conversation();
+    let _ = jarvis
+        .run_turn(&conv, "hello there", None, None, None)
+        .await;
+    let sent = model.requests().join("\n");
+    assert!(sent.contains("The owner is called Ada"), "{sent}");
+    assert!(
+        sent.contains("The owner flies planes for a living"),
+        "{sent}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

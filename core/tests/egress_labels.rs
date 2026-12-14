@@ -561,6 +561,51 @@ async fn a_remote_request_gets_no_recall_from_other_conversations() {
 }
 
 #[tokio::test]
+async fn a_remote_request_gets_only_shareable_facts() {
+    // Facts are local only unless the owner marked them shareable (owner,
+    // 2026-12-12).
+    let dir = std::env::temp_dir().join(format!("jarvis-facts-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = Config::default();
+    config.general.data_dir = dir.clone();
+    config.memory.db_path = dir.join("memory.db");
+    config.remote = Some(RemoteConfig {
+        model: ModelConfig {
+            base_url: "https://models.example/v1".into(),
+            ..ModelConfig::default()
+        },
+        default: true,
+        ..RemoteConfig::default()
+    });
+    let memory = MemoryManager::new(config.clone()).unwrap();
+    memory
+        .add_fact("The owner drives a grey Corolla", true, None)
+        .unwrap();
+    memory
+        .add_fact("The owner has a cat called Miso", false, None)
+        .unwrap();
+    let permissions =
+        PermissionManager::with_paths(dir.join("permissions.toml"), dir.join("audit.db")).unwrap();
+    let local = Arc::new(RecordingProvider::replying("local"));
+    let remote = Arc::new(RecordingProvider::replying("A Corolla."));
+    let jarvis =
+        Orchestrator::with_parts(config, local, permissions).with_remote(Some(remote.clone()));
+    let conv = jarvis.new_conversation();
+    let who = owner(None, false);
+    jarvis
+        .run_turn(&conv, "what car do I drive?", Some(&who), None, None)
+        .await
+        .unwrap();
+    let sent = remote.requests().join("\n");
+    assert!(sent.contains("grey Corolla"), "{sent}");
+    assert!(
+        !sent.contains("Miso"),
+        "a local-only fact went remote: {sent}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn a_withheld_turn_says_nothing_was_sent() {
     let t = tiers();
     t.read_note("todo.txt", "dentist").await;
