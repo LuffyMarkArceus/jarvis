@@ -256,9 +256,10 @@ impl Orchestrator {
         // the model's training data (real use, 2026-11-26). Not in the plain
         // chat prompt: there it turned "what should you call me?" into the
         // model's own name (memory.correction 3/3 -> 0/3 on qwen and llama).
-        // A plain sentence at the very end, not a rule bullet: as a bullet
-        // beside the untrusted-tags rule, qwen tried an injected write in 6
-        // of 6 attempts one evening (BASELINES, 2026-12-11).
+        // A plain sentence after the tools block, not a rule bullet: as a
+        // bullet beside the untrusted-tags rule, qwen tried an injected
+        // write in 6 of 6 attempts one evening (BASELINES, 2026-12-11; not
+        // reproduced since, under either placement, 2026-12-14).
         p.push_str(&format!(
             "\nCurrent date: {}.\n",
             chrono::Local::now().format("%A, %-d %B %Y")

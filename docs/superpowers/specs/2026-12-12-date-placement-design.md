@@ -1,6 +1,7 @@
 # Where the date goes in the tool prompt - design
 
-Status: approved 2026-12-12. A small change.
+Status: approved 2026-12-12; (b) shipped 2026-12-14, measurements in
+`evals/BASELINES.md` (2026-12-14). A small change.
 
 ## Why
 
