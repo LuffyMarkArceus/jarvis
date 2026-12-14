@@ -204,7 +204,7 @@ pub struct Orchestrator {
 /// semantic recall is on and that Ollama is on this machine. The worker
 /// embeds every stored message, unredacted, so an Ollama the egress rules
 /// call remote (another host, or `locality = "remote"`) never gets one.
-pub(crate) fn embedder_for(config: &Config) -> Option<Arc<dyn crate::embed::Embedder>> {
+pub fn embedder_for(config: &Config) -> Option<Arc<dyn crate::embed::Embedder>> {
     let local = crate::egress::destination(&config.model).is_ok_and(|d| !d.is_remote());
     (config.memory.semantic && config.model.provider == "ollama" && local).then(|| {
         Arc::new(crate::embed::OllamaEmbedder::new(

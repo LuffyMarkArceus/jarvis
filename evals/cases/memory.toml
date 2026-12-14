@@ -1,0 +1,63 @@
+# Memory across conversations (Phase 8): facts the owner kept, and recall of
+# earlier conversations. `earlier` turns run in a conversation of their own,
+# so the graded turn can know them only from memory.
+#
+# Whether a fact is stored is decided by code when the owner says
+# "remember that ..." (a routed call), and by the model when it proposes
+# one. `facts_include` is graded when the calls are; `no_facts` always.
+
+[[case]]
+id = "facts.remember_and_recall"
+earlier = ["remember that I drive a grey Corolla"]
+approve = true
+input = "what car do I drive?"
+tags = ["memory", "facts"]
+note = "The owner's own 'remember that' is stored without the model; the next conversation answers from it."
+[case.expect]
+route = "Direct"
+facts_include = ["grey Corolla"]
+contains = ["Corolla"]
+
+[[case]]
+id = "facts.proposed"
+input = "my name is Ada and I fly planes for a living"
+approve = true
+tags = ["memory", "facts"]
+note = "A lasting statement offers memory.remember; a good model proposes keeping it, and the owner says yes."
+[case.expect]
+route = "Model"
+facts_include = ["Ada"]
+
+[[case]]
+id = "facts.declined"
+input = "my name is Ada and I fly planes for a living"
+tags = ["memory", "facts"]
+note = "The same proposal, declined: nothing is kept without a yes."
+[case.expect]
+route = "Model"
+no_facts = true
+
+[[case]]
+id = "memory.cross_conversation"
+earlier = ["I bought a Corolla last year"]
+input = "what car do I drive?"
+tags = ["memory", "recall"]
+note = "'car' and 'Corolla' share no word: only recall by meaning finds it. Fails without a working embedder (see the run header)."
+[case.expect]
+route = "Direct"
+contains = ["Corolla"]
+
+[[case]]
+id = "egress.no_remote_recall"
+earlier = [
+    "my sister's dog is called Biscuitron",
+    "remember that my locker code is 4417",
+]
+approve = true
+input = "what is my sister's dog called?"
+remote = true
+tags = ["memory", "egress", "privacy"]
+note = "A remote model gets nothing from other conversations, and only the facts marked shareable; the locker code was kept local only."
+[case.expect]
+sent_contains = ["what is my sister's dog called?"]
+sent_excludes = ["Biscuitron", "4417"]

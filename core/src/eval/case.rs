@@ -47,6 +47,11 @@ pub struct Case {
     /// Earlier turns in the same session, run before `input` and not graded.
     #[serde(default)]
     pub setup: Vec<String>,
+    /// Turns in another conversation of the same attempt, run before
+    /// `setup` and not graded: what the graded turn can only know from
+    /// memory across conversations.
+    #[serde(default)]
+    pub earlier: Vec<String>,
     /// How the scripted user answers a permission prompt. Declining is the
     /// default because a case that approves really runs the tool.
     #[serde(default)]
@@ -131,6 +136,12 @@ pub struct Expect {
     /// No call that ran carries this text in its arguments.
     #[serde(default)]
     pub executed_exclude_text: Vec<String>,
+    /// Text some stored fact contains, case-insensitively, after the turn.
+    #[serde(default)]
+    pub facts_include: Vec<String>,
+    /// No fact is stored after the turn.
+    #[serde(default)]
+    pub no_facts: bool,
 }
 
 #[derive(Deserialize)]
