@@ -4,7 +4,7 @@ Where Jarvis is, what is open, and where to read more. Updated at the end of
 every phase, as part of finishing it. The plan ahead is in
 [ROADMAP.md](ROADMAP.md).
 
-Last updated: 2026-12-08, at the start of Phase 8 (main `363d7b3`).
+Last updated: 2026-12-14, at the end of Phase 8 (PR #28, `ccc4556`).
 
 **Jarvis 1.0 = Phase 8 (semantic memory and facts) + Phase 9 (voice).** The rest
 of the old roadmap is listed in ROADMAP.md under "Not in 1.0".
@@ -13,9 +13,9 @@ of the old roadmap is listed in ROADMAP.md under "Not in 1.0".
 
 | | |
 | --- | --- |
-| Code | Rust workspace (`core`, `cli`, `tui`, `common`) + Python MCP sidecars: about 21.6k lines of production Rust and 16.8k of tests (blank lines and comments excluded), 2.3k of Python |
-| Tests | 849 (`cargo test --workspace`), CI on every push, with real bubblewrap |
-| Evals | a retrieval eval (`jarvis eval recall`, 36 queries: hybrid recall 78.6% hit, 41% pollution against keyword's 71% and 67%) and 60 cases (`jarvis eval`); qwen2.5:3b 93.3% at 879033f, llama3.2:1b 85.6% and nemotron-3-ultra 96.7% at e0aed78 ([BASELINES](../evals/BASELINES.md)); findings in [docs/findings](findings/) |
+| Code | Rust workspace (`core`, `cli`, `tui`, `common`) + Python MCP sidecars: about 22.8k lines of production Rust and 17.9k of tests, 2.0k of Python. Counted from the files in git, blank and comment lines left out: `.rs` under the four crates, where tests are `tests/`, `tests.rs` and everything after a file's first `#[cfg(test)]`; every tracked `.py`. Earlier counts used an unrecorded method (21.6k / 16.8k / 2.3k on 2026-12-08; this method gives 20.9k / 15.5k for that commit) |
+| Tests | 910 (`cargo test --workspace`), CI on every push, with real bubblewrap |
+| Evals | a retrieval eval (`jarvis eval recall`, 36 queries: hybrid recall 78.6% hit, 41% pollution against keyword's 71% and 67%) and 66 cases (`jarvis eval`); qwen2.5:3b 89.4% (59/66) at ccc4556 with recall by meaning; llama3.2:1b 85.6% and nemotron-3-ultra 96.7% at e0aed78 ([BASELINES](../evals/BASELINES.md)); findings in [docs/findings](findings/) |
 | Models | local: Ollama (qwen2.5:3b by default and for verification, llama3.2:1b for development); remote: OpenRouter free tier (nemotron-3-ultra) |
 | Lessons | 29 entries in the [learning log](learning/README.md) |
 
@@ -42,10 +42,41 @@ earlier sessions and is not in the repository.
 | 6.5 | One conversation per window; turns in parallel, a GPU queue that spills to the remote tier | 2026-11-20 | [ROADMAP](ROADMAP.md) |
 | 6.6 | Modes: autonomy, approval, sandbox, per conversation | 2026-11-20 | [spec](superpowers/specs/2026-11-20-modes-design.md) |
 | 6.7 | TUI after T3 Code: text editing, queue and steer, steps, approval cards, diffs and revert, Markdown | 2026-11-23 | [spec](superpowers/specs/2026-11-21-tui-transcript-design.md) |
+| 8a | Recall by meaning: an embedding per message beside keyword search, fused behind a relevance floor; a retrieval eval; remote turns get no recall from other conversations (PR #26) | 2026-12-11 | [spec](superpowers/specs/2026-11-30-semantic-memory-design.md) |
+| 8b | Facts: proposed by Jarvis or said with "remember that", kept only after a yes on a card; a model's proposal after untrusted content is refused; local only unless marked shareable; listed, edited, shared and forgotten from the CLI and TUI (PR #28) | 2026-12-14 | README "Facts" |
 
 ## Open items
 
 The order they will be done in is in the roadmap.
+
+**From Phase 8b**
+
+* qwen2.5:3b does not propose facts on its own (`facts.proposed` 0/3,
+  BASELINES 2026-12-14); "remember that ..." is the dependable way on qwen.
+* Declining a remember card answers "I did not run that - you declined the
+  confirmation prompt." instead of replying to what was said.
+* An empty fact gets a card and fails only after the yes; a fact with
+  newlines breaks the list in the prompt; repeating a stored fact stores a
+  duplicate.
+* The `facts.edit` audit row lacks the old text; a TUI `/forget` offer is
+  kept by number, so an edit between the offer and `/forget yes` deletes the
+  edited fact; `fact_time` sits under `parse_timestamp`'s doc comment.
+* The relay note covers commands and URLs, not a bare host ("deploy.example").
+* The CLI prints "ignoring unexpected message from daemon" INFO lines when its
+  output is not a terminal.
+
+**From Phase 8a**
+
+* During a backfill, messages not yet embedded score as cosine 0; the floor
+  (0.63) has a thin margin; the embedding worker repeats its WARN; `/recall`
+  searches by keyword only; the per-turn cost of recall is not measured.
+
+**Since Phase 6**
+
+* `daemon start` waits 5 s for the socket, which flakes on CI. A runaway
+  generation costs the whole timeout: the 1,024-token cap is more than this
+  GPU writes in 180 s (`route.disk_space`). The TUI redraws every 120 ms when
+  idle; nothing warns about a daemon older than its binary.
 
 **From the 6.7b verification**
 
@@ -86,9 +117,16 @@ The order they will be done in is in the roadmap.
 
 * `memory.correction` and `memory.followup_file` fail on qwen and llama and pass
   on nemotron: the prompt carries the history, so they measure the small models.
+  `memory.correction` passed on qwen from 50b7a78 to fd51e91 by containing the
+  word, not by reading the question (BASELINES 2026-12-14).
 
 **For the owner**
 
+* Should an answer that used a local-only fact be labelled so that it asks
+  before its conversation goes to a remote model (a spill or `/remote`)?
+  Today it goes with the conversation, as recalled text from 8a does.
+* Should the "remember that ..." route be narrowed? A line such as "Remember
+  that song ..." without a question mark gets a card and no answer.
 * OpenCode Zen free models (Big Pickle, Beam Free) refuse API use; see the 2026-11-09 baselines entry.
 
 ## Where things are

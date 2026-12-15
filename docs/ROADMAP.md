@@ -150,7 +150,7 @@ Jarvis is finished when Phases 8 and 9 below ship. Everything else on the old
 roadmap is listed under "Not in 1.0", each with the reason, so the finish line
 does not move.
 
-## Phase 8 - semantic memory and facts (done, 2026-12-14; 8a PR #26)
+## Phase 8 - semantic memory and facts (done, 2026-12-14; 8a PR #26, 8b PR #28)
 
 * **8a, recall by meaning.** Hybrid recall in `memory.db`: keyword search
   (FTS5) plus an embedding per message (Ollama `nomic-embed-text`), fused by
