@@ -591,6 +591,27 @@ fn drive_names_are_given_only_where_the_model_can_use_them() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn the_model_is_told_when_to_propose_a_fact_where_it_can() {
+    // Offered the tool and not told when to use it, qwen proposed 1 of 12
+    // facts; told in the second rule, 9 of 12 (BASELINES, 2026-12-14).
+    let (jarvis, dir) = web_jarvis();
+    let remember = OfferedTool {
+        name: "memory.remember".into(),
+        description: "Store a fact".into(),
+        schema: json!({ "type": "object" }),
+    };
+    let told = jarvis.tool_system_prompt(&[remember]);
+    let rules: Vec<&str> = told.lines().filter(|l| l.starts_with("- ")).collect();
+    assert!(rules[1].contains("call memory.remember"), "{told}");
+    let untold = jarvis.tool_system_prompt(&[]);
+    assert!(!untold.contains("memory.remember"), "{untold}");
+    assert!(!jarvis
+        .conversation_system_prompt()
+        .contains("memory.remember"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn an_auto_approved_write_with_no_lasting_copy_is_not_made() {
     // Review of 6.6: the file grew past the undo limit between the gate's
@@ -794,6 +815,35 @@ fn fact(id: i64, text: &str, shareable: bool) -> crate::memory::Fact {
 }
 
 /// Newest first, as `MemoryManager::facts` returns them.
+#[tokio::test]
+async fn a_step_of_this_turn_that_repeats_a_local_fact_asks_before_a_spill() {
+    // The step is not stored yet: it is labelled as it is written, unless
+    // the remote model wrote it.
+    let (jarvis, dir) = web_jarvis();
+    let conv = jarvis.new_conversation();
+    let refused = |said: &'static str, by_remote: bool| {
+        let (jarvis, conv) = (&jarvis, &conv);
+        async move {
+            let rec = TurnRecorder::new(conv);
+            *rec.facts.lock().unwrap() = vec![fact(3, "The owner drives a grey Corolla", false)];
+            let (cfg, client) = jarvis.turn_tier(&rec);
+            rec.used(&cfg, "script", by_remote);
+            let messages = [
+                ChatMessage::text("user", "which tyres do I need?"),
+                ChatMessage::text("assistant", said).with_label(jarvis.written_label(&rec, said)),
+            ];
+            jarvis
+                .refusal(&cfg, &client, &Label::default(), &messages, None, &rec)
+                .await
+        }
+    };
+    let step = "Looking up tyres for a Corolla.";
+    assert!(refused(step, false).await.is_some());
+    assert_eq!(refused(step, true).await, None);
+    assert_eq!(refused("Looking up tyres.", false).await, None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn cat_and_car() -> [crate::memory::Fact; 2] {
     [
         fact(2, "The owner has a cat called Miso", false),

@@ -68,6 +68,17 @@ pub struct Fact {
     pub updated_at: DateTime<Utc>,
 }
 
+/// A fact as it read at one moment: its number and when that text was
+/// written. The number alone is not enough - a new fact can take a forgotten
+/// one's - and an edit writes a new text. Sharing changes neither.
+pub type FactVersion = (i64, i64);
+
+impl Fact {
+    pub fn version(&self) -> FactVersion {
+        (self.id, self.updated_at.timestamp_micros())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MemoryManager {
     conn: Arc<Mutex<Connection>>,
@@ -752,6 +763,11 @@ const RECALL_STOPWORDS: &[&str] = &[
     "this", "to", "was", "we", "were", "what", "when", "where", "which", "who", "why", "will",
     "with", "would", "you", "your",
 ];
+
+/// Whether `word` (lowercase) says nothing on its own.
+pub(crate) fn is_stopword(word: &str) -> bool {
+    RECALL_STOPWORDS.contains(&word)
+}
 
 /// Self-admissions that an answer was not sourced.
 ///
