@@ -14,7 +14,7 @@ of the old roadmap is listed in ROADMAP.md under "Not in 1.0".
 | | |
 | --- | --- |
 | Code | Rust workspace (`core`, `cli`, `tui`, `common`) + Python MCP sidecars: about 22.8k lines of production Rust and 17.9k of tests, 2.0k of Python. Counted from the files in git, blank and comment lines left out: `.rs` under the four crates, where tests are `tests/`, `tests.rs` and everything after a file's first `#[cfg(test)]`; every tracked `.py`. Earlier counts used an unrecorded method (21.6k / 16.8k / 2.3k on 2026-12-08; this method gives 20.9k / 15.5k for that commit) |
-| Tests | 910 (`cargo test --workspace`), CI on every push, with real bubblewrap |
+| Tests | 922 (`cargo test --workspace`), CI on every push, with real bubblewrap |
 | Evals | a retrieval eval (`jarvis eval recall`, 36 queries: hybrid recall 78.6% hit, 41% pollution against keyword's 71% and 67%) and 66 cases (`jarvis eval`); qwen2.5:3b 89.4% (59/66) at ccc4556 with recall by meaning; llama3.2:1b 85.6% and nemotron-3-ultra 96.7% at e0aed78 ([BASELINES](../evals/BASELINES.md)); findings in [docs/findings](findings/) |
 | Models | local: Ollama (qwen2.5:3b by default and for verification, llama3.2:1b for development); remote: OpenRouter free tier (nemotron-3-ultra) |
 | Lessons | 29 entries in the [learning log](learning/README.md) |
@@ -51,10 +51,10 @@ The order they will be done in is in the roadmap.
 
 **From Phase 8b**
 
-* qwen2.5:3b does not propose facts on its own (`facts.proposed` 0/3,
-  BASELINES 2026-12-14); "remember that ..." is the dependable way on qwen.
-* Declining a remember card answers "I did not run that - you declined the
-  confirmation prompt." instead of replying to what was said.
+* qwen2.5:3b proposes about three in four plain facts (9 of 12, BASELINES
+  2026-12-14). For some it misses it says "I've noted this" and stores nothing.
+* The check on answers that repeat a local-only fact matches words, so a
+  paraphrase is not caught.
 * An empty fact gets a card and fails only after the yes; a fact with
   newlines breaks the list in the prompt; repeating a stored fact stores a
   duplicate.
@@ -118,15 +118,10 @@ The order they will be done in is in the roadmap.
 * `memory.correction` and `memory.followup_file` fail on qwen and llama and pass
   on nemotron: the prompt carries the history, so they measure the small models.
   `memory.correction` passed on qwen from 50b7a78 to fd51e91 by containing the
-  word, not by reading the question (BASELINES 2026-12-14).
+  word; since 2c55def qwen reads the question (BASELINES 2026-12-14).
 
 **For the owner**
 
-* Should an answer that used a local-only fact be labelled so that it asks
-  before its conversation goes to a remote model (a spill or `/remote`)?
-  Today it goes with the conversation, as recalled text from 8a does.
-* Should the "remember that ..." route be narrowed? A line such as "Remember
-  that song ..." without a question mark gets a card and no answer.
 * OpenCode Zen free models (Big Pickle, Beam Free) refuse API use; see the 2026-11-09 baselines entry.
 
 ## Where things are

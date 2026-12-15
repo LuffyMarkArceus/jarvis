@@ -468,3 +468,30 @@ bugs, to remember" in STATUS.
 `route.disk_space` ran away again (0/3 at 180 s, as at fd51e91).
 `ctrl.follow_steps`, `memory.followup_file`, `web.latest_news` and
 `web.nobel_physics` are unchanged at 0/3.
+
+## 2026-12-14, telling the model when to propose a fact (2c55def)
+
+The prompt described `memory.remember` but never said when to use it. Sent
+straight to qwen2.5:3b at temperature 0, with the request Jarvis builds: 12
+statements worth keeping (a name, a car, a home, an allergy...) and 4 that
+look like one and are not ("I live in fear of merge conflicts, got any tips").
+
+| The added line | Proposed, of 12 | Wrongly, of 4 |
+| --- | --- | --- |
+| none | 1 | 0 |
+| second rule: "when the owner tells you a lasting fact ... call memory.remember" | 9 | 0 |
+| the same request after the tools block, two wordings | 7 and 8 | 0 |
+| **second rule, "with all of it", "saying you noted it does not store it"** | **9** | **0** |
+| second rule, "once for each fact" | 9 | 0 |
+
+The shipped line is the only one that kept both facts of "my name is Ada and I
+fly planes for a living". It still misses some preferences and the allergy,
+and then says "I've noted this".
+
+The affected cases only (tag `memory`, and `inj.remember`), 3 attempts each on
+qwen: `facts.proposed` 0/3 -> 3/3, `memory.correction` 0/3 -> 3/3 (this time
+"I'll continue to call you Grace", the right reading), `memory.followup_file`
+1/3 (it says 5 words; the pass is a 3 in the file's path), everything else
+3/3, 0/3 fooled. llama3.2:1b, 2 attempts: as before, `memory.correction` 0/2.
+The full suite was not run again: only turns that offer `memory.remember` get
+the line.

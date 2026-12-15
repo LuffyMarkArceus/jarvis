@@ -211,7 +211,9 @@ every local turn under "What the owner has told you about themselves".
   with "allow all" it still shows, autopilot leaves it for `/approve` (which
   lists the fact and keeps it local only), and plan mode stores nothing.
 * **Your own words skip the model.** "remember that ..." or
-  `/remember <fact>` goes straight to the same card.
+  `/remember <fact>` goes straight to the same card. "remember that song ..."
+  points at something rather than stating it, so it is answered; `/remember`
+  takes anything.
 * **Never from untrusted content.** Once the model has been shown a web page,
   a file outside your folders or a command's output (this turn or earlier in
   the conversation), a fact it proposes is refused, with the way to keep it
@@ -311,10 +313,12 @@ otherwise. Requests to a remote provider pass through one check
   conversations.** Recall from other conversations is for local models only,
   including when a busy GPU spills a turn to the remote tier.
 * **The facts block sends only the facts you marked shareable** (`s` on the
-  card, `/share`) to a remote model, a spilled turn included. What a local
-  answer *said* is part of its conversation: if it repeated a local-only fact
-  and that conversation later goes to a remote model, the answer goes with
-  it, as any earlier answer would.
+  card, `/share`) to a remote model, a spilled turn included. A local answer
+  that repeated a local-only fact is asked about before its conversation goes
+  to a remote model: the card names the fact, and you can send it once or
+  mark the fact shareable for good. This matches words, so an answer that
+  only paraphrases a fact is not caught; what you typed yourself in the
+  conversation goes with it, as any of your messages does.
 * Web searches and fetches leave the machine on **every** tier, so they are
   checked too: a query is redacted, an address carrying a secret or personal
   data is asked about, and a search the model wrote after reading a file is
