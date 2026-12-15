@@ -31,6 +31,7 @@ async fn every_case_holds_without_a_model() {
             .expect("tape script"),
         record: false,
         policy: Some(root.join("permissions.toml")),
+        embedder: None,
     };
     let attempts = eval::run_suite(&cases, &options, |_| {}).await;
 

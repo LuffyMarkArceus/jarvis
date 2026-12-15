@@ -34,6 +34,8 @@ pub fn tool_origin(tool: &str) -> Origin {
         "shell.run" => Origin::Shell,
         "process.list" | "system.info" => Origin::System,
         t if t.starts_with("mcp.search.") || t.starts_with("mcp.fetch.") => Origin::Web,
+        // What the owner confirmed on a card, as the facts block is.
+        "memory.remember" => Origin::Memory,
         _ => Origin::Other,
     }
 }
@@ -468,6 +470,13 @@ fn is_loopback(base_url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_fact_is_memory_not_content_of_unknown_origin() {
+        // Unknown origin counts as untrusted: the first fact stored would
+        // have made every later proposal, action and remote turn ask.
+        assert_eq!(tool_origin("memory.remember"), Origin::Memory);
+    }
 
     #[test]
     fn sources_survive_storage() {

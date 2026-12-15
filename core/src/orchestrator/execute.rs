@@ -3,6 +3,7 @@
 use super::*;
 use crate::conversation::Deferred;
 use crate::modes::{decide, Approval, Call, Change, Decision, Mode};
+use crate::tools::remember;
 
 /// The real arguments, when a model nested them inside an echo of the tool
 /// schema: `{"parameters": {...}}` or `{"properties": {...}, "type": "object"}`.
@@ -61,6 +62,18 @@ pub(super) fn describe_step(tool: &str, args: &Value) -> String {
             format!("running: {}", command)
         }
         "system.info" | "process.list" => "checking the system".to_string(),
+        // The text itself: `/approve` lists what it would store, and the
+        // owner's yes there is the only one it gets.
+        "memory.remember" => {
+            let fact = crate::taint::printable(args["fact"].as_str().unwrap_or("").trim());
+            match (args["replaces"].as_i64(), args["_replacing"].as_str()) {
+                (Some(n), Some(old)) => format!(
+                    "replacing fact {n}: {} → {fact}",
+                    crate::taint::printable(old)
+                ),
+                _ => format!("remembering: {fact}"),
+            }
+        }
         t if t.starts_with("mcp.search.") => "searching the web".to_string(),
         t if t.starts_with("mcp.fetch.") => match args["url"].as_str() {
             Some(url) => format!("reading {}", host_of(url)),
@@ -171,7 +184,8 @@ impl Orchestrator {
         } else {
             Vec::new()
         };
-        self.execute_call(name, args, confirm, &untrusted, rec)
+        // Arguments Jarvis wrote from the owner's words are theirs.
+        self.execute_call(name, args, confirm, &untrusted, !by_model, rec)
             .await
     }
 
@@ -308,6 +322,7 @@ impl Orchestrator {
         args: Value,
         confirm: Option<&dyn ConfirmationHandler>,
         untrusted: &[Source],
+        from_owner: bool,
         rec: &TurnRecorder<'_>,
     ) -> ToolOutcome {
         rec.step(describe_step(&name, &args));
@@ -320,6 +335,7 @@ impl Orchestrator {
                 args,
                 confirm,
                 untrusted,
+                from_owner,
                 rec.settings().mode,
             )
             .await;
@@ -372,6 +388,7 @@ impl Orchestrator {
     /// `untrusted` is what the model read that the owner has not vouched
     /// for. When it is not empty, an action asks even where the permission
     /// says allow, and the prompt names it; deny still wins.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn gate_and_run(
         &self,
         conv: &Conversation,
@@ -379,6 +396,7 @@ impl Orchestrator {
         args: Value,
         confirm: Option<&dyn ConfirmationHandler>,
         untrusted: &[Source],
+        from_owner: bool,
         mode: Mode,
     ) -> ToolOutcome {
         let mut args = self.sanitize_args(&name, args);
@@ -401,6 +419,24 @@ impl Orchestrator {
                 pattern: None,
             };
         }
+        if name == remember::NAME {
+            // Both fail before the card: nobody is asked about a fact that
+            // cannot be kept.
+            let checked = match crate::memory::fact_too_long(args["fact"].as_str().unwrap_or("")) {
+                Some(why) => Err(why),
+                None => self.note_replaced_fact(&mut args),
+            };
+            if let Err(why) = checked {
+                return ToolOutcome {
+                    output: format!("Tool {} was not run: {}.", name, why),
+                    name,
+                    args,
+                    status: OutcomeStatus::Failed,
+                    result: None,
+                    pattern: None,
+                };
+            }
+        }
         let verdict = self.permissions.check_permission(&name, &args);
         // What the call itself asked for, before the mode adds to it: a
         // deferred call keeps only this, so /approve decides by the mode then.
@@ -415,6 +451,7 @@ impl Orchestrator {
             rule: verdict.action,
             change: self.change_of(&name, &args, outside),
             untrusted: !untrusted.is_empty(),
+            from_owner,
             allow_outside: self.config.sandbox.allow_outside,
             sandbox_ready: crate::sandbox::ready(&self.config),
         };
@@ -455,6 +492,9 @@ impl Orchestrator {
                         ),
                     };
                     (OutcomeStatus::Denied, "denied", msg)
+                } else if call.change == Change::Remember && call.untrusted && !from_owner {
+                    let msg = crate::modes::REMEMBER_REFUSAL.to_string();
+                    (OutcomeStatus::Untrusted, "remember_untrusted", msg)
                 } else if outside && !untrusted.is_empty() {
                     let names: Vec<&str> = untrusted.iter().map(|s| s.name.as_str()).collect();
                     let msg = format!(
@@ -518,6 +558,10 @@ impl Orchestrator {
                     result: None,
                     pattern: verdict.pattern,
                 }
+            }
+            Decision::Ask if name == remember::NAME => {
+                self.ask_to_remember(conv, name, args, confirm, verdict.pattern)
+                    .await
             }
             Decision::Ask if !untrusted.is_empty() => {
                 self.ask_after_untrusted(conv, name, args, confirm, untrusted, verdict.pattern)
@@ -586,6 +630,91 @@ impl Orchestrator {
         }
     }
 
+    /// For a call that replaces fact `n`, the text it replaces, as a note
+    /// for the card (`_replacing`). A number with no fact fails here,
+    /// before anyone is asked about it.
+    fn note_replaced_fact(&self, args: &mut Value) -> std::result::Result<(), String> {
+        let Some(id) = args.get("replaces").and_then(Value::as_i64) else {
+            return Ok(());
+        };
+        let old = self
+            .memory
+            .as_ref()
+            .and_then(|m| m.facts().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .find(|f| f.id == id)
+            // A small model fills in `replaces` unasked (live check,
+            // 2026-12-14): say how to keep the fact anyway.
+            .ok_or_else(|| {
+                format!(
+                    "there is no fact {id}; to store it as a new fact, call {} again without `replaces`",
+                    remember::NAME
+                )
+            })?;
+        args["_replacing"] = json!(old.text);
+        Ok(())
+    }
+
+    /// The card for a fact: stored local only, stored as shareable, or not
+    /// at all. The first choice is the narrowest yes.
+    async fn ask_to_remember(
+        &self,
+        conv: &Conversation,
+        name: String,
+        mut args: Value,
+        confirm: Option<&dyn ConfirmationHandler>,
+        pattern: Option<String>,
+    ) -> ToolOutcome {
+        let choices = [
+            Choice {
+                key: 'y',
+                label: "remember (local only)".into(),
+            },
+            Choice {
+                key: 's',
+                label: "remember (may share)".into(),
+            },
+        ];
+        let answer = match confirm {
+            Some(handler) => handler.answer(&name, &args, &choices).await,
+            None => Answer::default(),
+        };
+        if answer.approved {
+            args["_shareable"] = json!(answer.choice == Some('s'));
+            return self.run_tool(conv, name, args, "confirmed", pattern).await;
+        }
+        let (status, audit, msg) = match (confirm, answer.reason.filter(|r| !r.trim().is_empty())) {
+            (None, _) => (
+                OutcomeStatus::NeedsConfirmation,
+                "ask_auto_denied",
+                "Not stored: remembering a fact needs the owner's yes, and nobody was asked."
+                    .to_string(),
+            ),
+            (Some(_), Some(reason)) => (
+                OutcomeStatus::Declined,
+                "declined_by_user",
+                format!("Not stored: the owner said no: {}", reason.trim()),
+            ),
+            (Some(_), None) => (
+                OutcomeStatus::Declined,
+                "declined_by_user",
+                "Not stored: the owner said no.".to_string(),
+            ),
+        };
+        let _ = self
+            .permissions
+            .log_audit(Some(&conv.id), &name, &args, audit, Some(&msg));
+        ToolOutcome {
+            name,
+            args,
+            status,
+            output: msg,
+            result: None,
+            pattern,
+        }
+    }
+
     /// What a call would change, for the mode's decision.
     pub(super) fn change_of(&self, name: &str, args: &Value, outside: bool) -> Change {
         match name {
@@ -603,6 +732,7 @@ impl Orchestrator {
                     _ => Change::NotUndoable,
                 }
             }
+            remember::NAME => Change::Remember,
             n if taint::is_action(n) => Change::NotUndoable,
             _ => Change::None,
         }
@@ -870,6 +1000,10 @@ impl Orchestrator {
                 }
                 _ => None,
             };
+            let mut args = args;
+            if name == remember::NAME {
+                args["_session"] = json!(conv.id);
+            }
             let executed = self.tools.execute(&name, args.clone()).await;
             if let (Some(store), Some(pending)) = (&self.undo, pending) {
                 if executed.is_ok() {
@@ -941,6 +1075,20 @@ impl Orchestrator {
     /// `{"type": "function", "function": "list_dir", "parameters": {...}}`.
     /// Unwrap that so the real arguments reach the tool.
     pub(super) fn sanitize_args(&self, tool: &str, args: Value) -> Value {
+        // A fact and the number it replaces are all a call to remember may
+        // say. What the owner chose (`_shareable`) and where (`_session`)
+        // are added by Jarvis, and nothing a model writes can claim to be
+        // the owner's words (`owner_words`, `_from_owner`).
+        if tool == remember::NAME {
+            let mut kept = serde_json::Map::new();
+            if let Some(fact) = args.get("fact").filter(|f| f.is_string()) {
+                kept.insert("fact".into(), fact.clone());
+            }
+            if let Some(n) = args.get("replaces").and_then(Value::as_i64) {
+                kept.insert("replaces".into(), json!(n));
+            }
+            return Value::Object(kept);
+        }
         let required = if tool.starts_with("mcp.") {
             self.mcp
                 .list_tools()

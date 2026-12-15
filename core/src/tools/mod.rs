@@ -2,6 +2,7 @@
 
 pub mod filesystem;
 pub mod parser;
+pub mod remember;
 pub mod shell;
 pub mod system;
 
@@ -31,6 +32,7 @@ pub fn known_tool_names() -> Vec<&'static str> {
         "filesystem.write",
         "filesystem.edit",
         "filesystem.delete",
+        "memory.remember",
         "process.list",
         "shell.run",
         "system.info",

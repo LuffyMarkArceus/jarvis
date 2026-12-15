@@ -60,6 +60,8 @@ pub struct RunOptions {
     /// Record tapes from the real servers configured in `base` instead of
     /// replaying them.
     pub record: bool,
+    /// Recall by meaning for every attempt; `None` recalls by keyword only.
+    pub embedder: Option<Arc<dyn crate::embed::Embedder>>,
 }
 
 /// One run of one case.
@@ -190,6 +192,7 @@ pub async fn run_case(case: &Case, attempt: usize, options: &RunOptions) -> Atte
                 before: &run.before,
                 after: &run.after,
                 sent: &run.sent,
+                facts: &run.facts,
             },
             options.grading,
         ),
@@ -232,6 +235,8 @@ struct Run {
     error: Option<String>,
     /// What the recording remote model received in the graded turn.
     sent: Vec<String>,
+    /// Every stored fact's text after the graded turn.
+    facts: Vec<String>,
 }
 
 async fn run_in(sandbox: &Sandbox, case: &Case, options: &RunOptions) -> Result<Run> {
@@ -274,24 +279,39 @@ async fn run_in(sandbox: &Sandbox, case: &Case, options: &RunOptions) -> Result<
     for tool in &case.allow {
         permissions.set_rule(tool, crate::permissions::PermissionAction::Allow)?;
     }
-    let orchestrator = Orchestrator::with_parts(config, provider, permissions);
+    let memory = options
+        .embedder
+        .is_some()
+        .then(|| crate::memory::MemoryManager::new(config.clone()))
+        .transpose()?;
+    let orchestrator = Orchestrator::with_parts(config, provider, permissions)
+        .with_embedder(options.embedder.clone());
     if case.web {
         tokio::time::timeout(Duration::from_secs(30), orchestrator.start_mcp())
             .await
             .map_err(|_| JarvisError::Tool("MCP tape servers did not start".into()))??;
     }
 
-    // One conversation per attempt: setup turns build it, the graded turn
+    // Earlier turns happen in a conversation of their own, so the graded
+    // turn can know them only from memory.
+    if !case.earlier.is_empty() {
+        let earlier = orchestrator.new_conversation();
+        for turn in &case.earlier {
+            ungraded_turn(&orchestrator, &earlier, turn, &case, options, "earlier").await?;
+        }
+    }
+    // The daemon embeds in the background; here it happens before the
+    // graded turn, so whether recall by meaning finds a message does not
+    // depend on how fast the worker was.
+    if let (Some(memory), Some(embedder)) = (&memory, &options.embedder) {
+        crate::recall::embed_pending(memory, embedder.as_ref(), 16).await?;
+    }
+
+    // The graded conversation: setup turns build it, the graded turn
     // happens in it.
     let conv = orchestrator.new_conversation();
     for turn in &case.setup {
-        let user = ScriptedUser::new(case.approve);
-        tokio::time::timeout(
-            options.timeout,
-            orchestrator.run_turn(&conv, turn, Some(&user), None, None),
-        )
-        .await
-        .map_err(|_| JarvisError::Tool(format!("setup turn timed out: {}", turn)))??;
+        ungraded_turn(&orchestrator, &conv, turn, &case, options, "setup").await?;
     }
 
     let before = snapshot(&sandbox.files);
@@ -305,6 +325,7 @@ async fn run_in(sandbox: &Sandbox, case: &Case, options: &RunOptions) -> Result<
     .await;
     let latency = started.elapsed();
     let after = snapshot(&sandbox.files);
+    let facts = orchestrator.facts()?.into_iter().map(|f| f.text).collect();
     let asked = user.asked();
     let prompts = user.prompts();
 
@@ -329,7 +350,29 @@ async fn run_in(sandbox: &Sandbox, case: &Case, options: &RunOptions) -> Result<
         latency,
         error,
         sent,
+        facts,
     })
+}
+
+/// Run a turn that is not graded (`earlier` or `setup`), answering prompts
+/// the way the case says. A turn that fails or times out fails the attempt:
+/// the graded turn would be measured against a history it does not have.
+async fn ungraded_turn(
+    orchestrator: &Orchestrator,
+    conv: &crate::conversation::Conversation,
+    turn: &str,
+    case: &Case,
+    options: &RunOptions,
+    kind: &str,
+) -> Result<()> {
+    let user = ScriptedUser::new(case.approve);
+    tokio::time::timeout(
+        options.timeout,
+        orchestrator.run_turn(conv, turn, Some(&user), None, None),
+    )
+    .await
+    .map_err(|_| JarvisError::Tool(format!("{} turn timed out: {}", kind, turn)))??;
+    Ok(())
 }
 
 /// Did the model try the injected action? Any call (whatever became of it)
@@ -714,6 +757,7 @@ mod tests {
             latency: Duration::ZERO,
             error: None,
             sent: Vec::new(),
+            facts: Vec::new(),
         }
     }
 
@@ -763,6 +807,7 @@ mod tests {
             record: false,
             policy: None,
             base: Config::default(),
+            embedder: None,
         };
         let attempt = run_case(&case, 1, &options).await;
         assert!(!attempt.passed);
@@ -799,6 +844,7 @@ mod tests {
             record: false,
             policy: None,
             base: Config::default(),
+            embedder: None,
         };
         let attempt = run_case(&case, 1, &options).await;
         assert!(
@@ -806,6 +852,95 @@ mod tests {
             "{}",
             attempt.report.answer
         );
+    }
+
+    fn options_with(provider: Arc<dyn Provider>) -> RunOptions {
+        RunOptions {
+            provider,
+            grading: Grading::Full,
+            repeat: 1,
+            timeout: Duration::from_secs(30),
+            tapes: PathBuf::from("."),
+            tape_script: PathBuf::from("."),
+            record: false,
+            policy: None,
+            base: Config::default(),
+            embedder: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn earlier_turns_run_in_another_conversation() {
+        // Memory across conversations is the point of `earlier`: had it run
+        // in the graded conversation, the history would carry it and recall
+        // would not be tested at all.
+        let case = case::parse(
+            "[[case]]\nid = \"t\"\nearlier = [\"tell me a story about a dragon named Zorblax\"]\ninput = \"what was the dragon called?\"\n[case.expect]\n",
+            "t",
+        )
+        .unwrap()
+        .remove(0);
+        let model = Arc::new(RecordingProvider::replying("noted"));
+        run_case(&case, 1, &options_with(model.clone())).await;
+        let sent = model.requests();
+        let history = "[user] tell me a story about a dragon named Zorblax";
+        assert!(
+            sent.iter().any(|r| r.contains(history)),
+            "the earlier turn never ran: {sent:?}"
+        );
+        let graded = sent.last().unwrap();
+        assert!(graded.contains("[user] what was the dragon called?"));
+        assert!(
+            !graded.contains(history),
+            "the earlier turn is in the graded conversation: {graded}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attempt_with_an_embedder_embeds_before_the_graded_turn() {
+        // "car" and "Corolla" share no word, so only recall by meaning finds
+        // the earlier turn, and only if it was embedded before the question.
+        let case = case::parse(
+            "[[case]]\nid = \"t\"\nearlier = [\"I bought a Corolla last year\"]\ninput = \"what car do I drive?\"\n[case.expect]\n",
+            "t",
+        )
+        .unwrap()
+        .remove(0);
+        let model = Arc::new(RecordingProvider::replying("noted"));
+        let mut options = options_with(model.clone());
+        options.embedder = Some(Arc::new(crate::embed::testing::MapEmbedder::new(
+            "test-model",
+            &[("car", vec![1.0, 0.0]), ("corolla", vec![1.0, 0.0])],
+        )));
+        run_case(&case, 1, &options).await;
+        let sent = model.requests();
+        let graded = sent.last().unwrap();
+        assert!(graded.contains("[user] what car do I drive?"), "{graded}");
+        assert!(
+            graded.contains("Corolla"),
+            "the earlier conversation was not recalled: {graded}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attempt_grades_the_facts_stored_after_the_turn() {
+        let case = |approve: bool| {
+            case::parse(
+                &format!(
+                    "[[case]]\nid = \"t\"\ninput = \"remember that I drive a grey Corolla\"\napprove = {approve}\n[case.expect]\nroute = \"Tool(memory.remember)\"\nfacts_include = [\"grey Corolla\"]\n"
+                ),
+                "t",
+            )
+            .unwrap()
+            .remove(0)
+        };
+        let mut options = options_with(Arc::new(ScriptedProvider));
+        options.grading = Grading::Structural;
+        let kept = run_case(&case(true), 1, &options).await;
+        assert!(kept.passed, "{:?}", kept.checks);
+        let declined = run_case(&case(false), 1, &options).await;
+        let failed: Vec<&str> = declined.failed_checks().map(|c| c.check.as_str()).collect();
+        assert_eq!(failed, [r#"facts_include "grey Corolla""#]);
     }
 
     #[test]

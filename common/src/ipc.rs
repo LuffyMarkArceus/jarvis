@@ -447,6 +447,36 @@ mod tests {
     }
 }
 
+/// A `facts.list` result for people (8b): one line per fact with its
+/// number, newest first, marked when it may go to a remote model.
+pub fn facts_lines(result: &Value) -> Vec<String> {
+    let lines: Vec<String> = result["facts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            let shared = if f["shareable"].as_bool() == Some(true) {
+                " (may share)"
+            } else {
+                ""
+            };
+            format!(
+                "{}. {}{}",
+                f["id"].as_i64().unwrap_or_default(),
+                f["text"].as_str().unwrap_or_default(),
+                shared
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return vec![
+            "No facts yet. Jarvis offers to remember lasting things you tell it; /remember <fact> adds one."
+                .to_string(),
+        ];
+    }
+    lines
+}
+
 /// The `jarvis status` line for recall by meaning (Phase 8a), from a
 /// `status` result; `None` from a daemon too old to report it.
 pub fn semantic_recall_line(status: &Value) -> Option<String> {
@@ -496,5 +526,32 @@ mod semantic_line_tests {
             semantic_recall_line(&serde_json::json!({ "status": "running" })),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod facts_lines_tests {
+    use super::*;
+
+    #[test]
+    fn facts_are_listed_with_their_numbers_and_sharing() {
+        let result = serde_json::json!({ "facts": [
+            { "id": 3, "text": "The owner has two cats", "shareable": true },
+            { "id": 1, "text": "The owner drives a grey Corolla", "shareable": false },
+        ] });
+        assert_eq!(
+            facts_lines(&result),
+            [
+                "3. The owner has two cats (may share)",
+                "1. The owner drives a grey Corolla",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_facts_says_how_to_add_one() {
+        let lines = facts_lines(&serde_json::json!({ "facts": [] }));
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("/remember"), "{}", lines[0]);
     }
 }

@@ -120,6 +120,9 @@ impl Orchestrator {
                     self.change_of(&action.name, &action.args, false)
                 },
                 untrusted: !action.untrusted.is_empty(),
+                // A fact the model proposed after untrusted content was
+                // refused, never deferred: nothing here can be the owner's.
+                from_owner: false,
                 allow_outside: self.config.sandbox.allow_outside,
                 sandbox_ready: crate::sandbox::ready(&self.config),
             };

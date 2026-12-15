@@ -146,6 +146,10 @@ pub enum Pending {
     Mode,
     /// `/approve`.
     Approve,
+    /// `facts.list`, or a change to a fact (its answer is the new list).
+    Facts,
+    /// `/forget n`: the list, to show fact n before asking.
+    ForgetOffer(i64),
 }
 
 /// What `main` has to do after a key press or daemon event.
@@ -240,6 +244,14 @@ pub enum DaemonState {
 /// sent to the model, so a prompt that starts with `/` (a path, say) works.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// `/facts`.
+    Facts,
+    /// `/forget n`, `/forget yes`.
+    Forget(String),
+    /// `/fact n <text>`.
+    Fact(String),
+    /// `/share n` (true), `/unshare n` (false).
+    Share(String, bool),
     Help,
     New,
     Sessions,
@@ -352,6 +364,14 @@ pub fn parse_command(text: &str) -> Option<Command> {
         "/delete" => Command::Delete(rest),
         "/prune" => Command::Prune,
         "/recall" => Command::Recall(rest),
+        "/facts" => Command::Facts,
+        "/forget" => Command::Forget(rest),
+        "/fact" => Command::Fact(rest),
+        "/share" => Command::Share(rest, true),
+        "/unshare" => Command::Share(rest, false),
+        // A message: the router stores it as the owner's own words, after
+        // a card.
+        h if crate::commands::SENT_AS_MESSAGES.contains(&h) => return None,
         "/status" => Command::Status,
         "/remote" => Command::Tier(true),
         "/local" => Command::Tier(false),
@@ -437,6 +457,8 @@ pub struct App {
     pub pending: Option<Pending>,
     /// The change `/undo` showed; `/undo yes` undoes this one and no other.
     undo_offer: Option<String>,
+    /// The fact `/forget n` showed; `/forget yes` forgets this one only.
+    forget_offer: Option<i64>,
     pub pending_id: Option<Uuid>,
     /// The assistant entry being built from chunks, if any.
     streaming: Option<StreamingTurn>,
@@ -499,6 +521,7 @@ impl App {
             overlay: None,
             pending: None,
             undo_offer: None,
+            forget_offer: None,
             pending_id: None,
             streaming: None,
             cancelling: false,
@@ -1171,6 +1194,53 @@ impl App {
                 },
                 id => vec![Action::UndoPreview(Some(id.to_string()))],
             },
+            Command::Facts => vec![Self::facts_request("facts.list", json!({}))],
+            Command::Forget(arg) => match (arg.as_str(), arg.parse::<i64>()) {
+                ("yes", _) => match self.forget_offer.take() {
+                    Some(id) => vec![Self::facts_request("facts.forget", json!({ "id": id }))],
+                    None => {
+                        self.note(Entry::system(
+                            "Nothing to confirm: type /forget <n> first to see the fact.",
+                        ));
+                        vec![]
+                    }
+                },
+                (_, Ok(id)) => vec![Action::Request {
+                    method: "facts.list",
+                    params: json!({}),
+                    pending: Pending::ForgetOffer(id),
+                }],
+                _ => {
+                    self.note(Entry::system("Usage: /forget <n> (numbers from /facts)"));
+                    vec![]
+                }
+            },
+            Command::Fact(rest) => {
+                let mut parts = rest.splitn(2, char::is_whitespace);
+                let id = parts.next().and_then(|n| n.parse::<i64>().ok());
+                let text = parts.next().map(str::trim).filter(|t| !t.is_empty());
+                match (id, text) {
+                    (Some(id), Some(text)) => vec![Self::facts_request(
+                        "facts.edit",
+                        json!({ "id": id, "text": text }),
+                    )],
+                    _ => {
+                        self.note(Entry::system("Usage: /fact <n> <new text>"));
+                        vec![]
+                    }
+                }
+            }
+            Command::Share(arg, shareable) => match arg.parse::<i64>() {
+                Ok(id) => vec![Self::facts_request(
+                    "facts.share",
+                    json!({ "id": id, "shareable": shareable }),
+                )],
+                Err(_) => {
+                    let name = if shareable { "/share" } else { "/unshare" };
+                    self.note(Entry::system(format!("Usage: {name} <n>")));
+                    vec![]
+                }
+            },
             Command::Trust(arg) => vec![Action::Request {
                 method: if arg == "clear" {
                     "trust.clear"
@@ -1180,6 +1250,15 @@ impl App {
                 params: json!({}),
                 pending: Pending::Trust,
             }],
+        }
+    }
+
+    /// A request about facts; its answer is the list, shown.
+    fn facts_request(method: &'static str, params: Value) -> Action {
+        Action::Request {
+            method,
+            params,
+            pending: Pending::Facts,
         }
     }
 
@@ -1650,6 +1729,37 @@ impl App {
                     text.push_str(&line);
                 }
                 self.note(Entry::system(text));
+                vec![]
+            }
+            Some(Pending::Facts) => {
+                let lines = jarvis_common::ipc::facts_lines(&result);
+                self.note(Entry::system(format!(
+                    "What Jarvis remembers about you (/fact, /forget, /share):\n  {}",
+                    lines.join("\n  ")
+                )));
+                vec![]
+            }
+            Some(Pending::ForgetOffer(id)) => {
+                let fact = result["facts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|f| f["id"].as_i64() == Some(id));
+                match fact {
+                    Some(f) => {
+                        self.forget_offer = Some(id);
+                        self.note(Entry::system(format!(
+                            "Forget fact {id}: {}?\nType /forget yes to do it.",
+                            f["text"].as_str().unwrap_or_default()
+                        )));
+                    }
+                    None => {
+                        self.forget_offer = None;
+                        self.note(Entry::system(format!(
+                            "There is no fact {id}. /facts lists them."
+                        )));
+                    }
+                }
                 vec![]
             }
             Some(Pending::Trust) => {
@@ -3351,6 +3461,130 @@ mod tests {
             typed(&mut app, "/undo yes").is_empty(),
             "one yes per preview"
         );
+    }
+
+    // ------------------------------------------------------------- facts
+
+    /// The daemon's answer to `request`, as `pending`.
+    fn answered(app: &mut App, method: &str, pending: Pending, result: Value) -> Vec<Action> {
+        let request = Request::new(method, json!({}));
+        app.begin_request(request.id, pending);
+        app.on_response(Response::ok(request.id, result))
+    }
+
+    fn two_facts() -> Value {
+        json!({ "facts": [
+            { "id": 3, "text": "The owner has two cats", "shareable": true },
+            { "id": 1, "text": "The owner drives a grey Corolla", "shareable": false },
+        ] })
+    }
+
+    #[test]
+    fn slash_facts_lists_them() {
+        let mut app = App::new("test".into());
+        assert!(matches!(
+            typed(&mut app, "/facts").as_slice(),
+            [Action::Request {
+                method: "facts.list",
+                pending: Pending::Facts,
+                ..
+            }]
+        ));
+        answered(&mut app, "facts.list", Pending::Facts, two_facts());
+        let shown = &app.entries.last().unwrap().text;
+        assert!(
+            shown.contains("3. The owner has two cats (may share)"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("1. The owner drives a grey Corolla"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn slash_forget_asks_y_n_first() {
+        let mut app = App::new("test".into());
+        // Nothing to confirm yet.
+        assert!(typed(&mut app, "/forget yes").is_empty());
+        // `/forget 3` only looks the fact up...
+        assert!(matches!(
+            typed(&mut app, "/forget 3").as_slice(),
+            [Action::Request {
+                method: "facts.list",
+                pending: Pending::ForgetOffer(3),
+                ..
+            }]
+        ));
+        answered(&mut app, "facts.list", Pending::ForgetOffer(3), two_facts());
+        let shown = app.entries.last().unwrap().text.clone();
+        assert!(
+            shown.contains("Forget fact 3: The owner has two cats"),
+            "{shown}"
+        );
+        assert!(shown.contains("/forget yes"), "{shown}");
+        // ...and the yes forgets that one, once.
+        match typed(&mut app, "/forget yes").as_slice() {
+            [Action::Request {
+                method: "facts.forget",
+                params,
+                ..
+            }] => assert_eq!(params["id"], 3),
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            typed(&mut app, "/forget yes").is_empty(),
+            "one yes per offer"
+        );
+        // A number with no fact is said so, and offers nothing.
+        answered(&mut app, "facts.list", Pending::ForgetOffer(9), two_facts());
+        assert!(app
+            .entries
+            .last()
+            .unwrap()
+            .text
+            .contains("There is no fact 9"));
+        assert!(typed(&mut app, "/forget yes").is_empty());
+    }
+
+    #[test]
+    fn slash_fact_edits_and_share_toggles() {
+        let mut app = App::new("test".into());
+        match typed(&mut app, "/fact 3 The owner has three cats").as_slice() {
+            [Action::Request {
+                method: "facts.edit",
+                params,
+                pending: Pending::Facts,
+            }] => {
+                assert_eq!(params["id"], 3);
+                assert_eq!(params["text"], "The owner has three cats");
+            }
+            other => panic!("{other:?}"),
+        }
+        for (typed_text, shareable) in [("/share 1", true), ("/unshare 1", false)] {
+            match typed(&mut app, typed_text).as_slice() {
+                [Action::Request {
+                    method: "facts.share",
+                    params,
+                    ..
+                }] => {
+                    assert_eq!(params["id"], 1);
+                    assert_eq!(params["shareable"], shareable);
+                }
+                other => panic!("{typed_text}: {other:?}"),
+            }
+        }
+        // Without a number, how to use it.
+        for bad in ["/fact", "/fact three cats", "/share", "/forget"] {
+            assert!(typed(&mut app, bad).is_empty(), "{bad}");
+            assert!(app.entries.last().unwrap().text.contains("Usage"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn slash_remember_is_sent_as_a_message() {
+        // The router turns it into the remember card: the owner's own words.
+        assert!(parse_command("/remember I fly planes").is_none());
     }
 
     #[test]

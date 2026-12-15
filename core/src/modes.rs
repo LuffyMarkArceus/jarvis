@@ -104,6 +104,9 @@ pub enum Change {
     Shell { writes: bool },
     /// Runs outside the sandbox: a command, or an app launch.
     Outside,
+    /// Stores a fact about the owner, which every later prompt carries
+    /// (8b). Always a card, whatever the mode or rule says.
+    Remember,
 }
 
 /// One call, as the policy sees it.
@@ -114,6 +117,10 @@ pub struct Call {
     pub change: Change,
     /// The turn has read content the owner has not vouched for.
     pub untrusted: bool,
+    /// The owner's own words, routed without a model ("remember that X",
+    /// `/remember X`): nothing they read can have shaped them. Never set
+    /// from anything a model wrote.
+    pub from_owner: bool,
     /// `[sandbox] allow_outside`.
     pub allow_outside: bool,
     /// The sandbox can run here (bubblewrap works).
@@ -133,10 +140,21 @@ pub enum Decision {
 
 pub const PLAN_REFUSAL: &str = "Plan mode changes nothing; /go to carry out the plan.";
 
+/// Why a fact the model proposed after untrusted content was not stored,
+/// and how the owner keeps it anyway, both within the 60 characters the
+/// step log shows. "This conversation": the content may be from an earlier
+/// turn still in the window, or recalled.
+pub const REMEMBER_REFUSAL: &str = "Not stored after untrusted content: say /remember <fact>. This conversation has shown the model content Jarvis cannot vouch for, so a fact it proposes is kept only in your own words.";
+
 /// The decision for `call` under `mode`.
 pub fn decide(mode: &Mode, call: &Call) -> Decision {
     if let Some(why) = protections(mode, call) {
         return Decision::Refuse(why);
+    }
+    // A fact reaches every later prompt: no rule or approval mode skips the
+    // card (Autopilot keeps it for /approve).
+    if call.change == Change::Remember {
+        return verdict(mode, PermissionAction::Ask);
     }
     let read_only = call.sandbox_ready && mode.sandbox;
     let looks = Change::Shell { writes: false };
@@ -182,6 +200,11 @@ pub fn decide(mode: &Mode, call: &Call) -> Decision {
 pub fn protections(mode: &Mode, call: &Call) -> Option<String> {
     if call.rule == PermissionAction::Deny {
         return Some("denied by your permission rules".into());
+    }
+    // A page or file must never plant a fact. Not even a card: a yes by
+    // reflex would store it.
+    if call.change == Change::Remember && call.untrusted && !call.from_owner {
+        return Some(REMEMBER_REFUSAL.into());
     }
     if call.change == Change::Outside && call.untrusted {
         return Some(
@@ -249,6 +272,7 @@ mod tests {
             rule,
             change,
             untrusted: false,
+            from_owner: false,
             allow_outside: true,
             sandbox_ready: true,
         }
@@ -469,5 +493,70 @@ mod tests {
             sandbox: false,
         };
         assert_eq!(m.label(), "Autopilot · Allow all · Sandbox off");
+    }
+
+    // ------------------------------------------------------- remembering
+
+    #[test]
+    fn remember_always_asks_even_with_allow_all() {
+        // A fact goes into every later prompt: the owner sees each one,
+        // whatever the approval mode or a rule allowing the tool says.
+        for approval in [Approval::Manual, Approval::Assisted, Approval::AllowAll] {
+            for rule in [Allow, Ask] {
+                for sandbox in [true, false] {
+                    let m = Mode {
+                        sandbox,
+                        ..mode(Autonomy::Interactive, approval)
+                    };
+                    assert_eq!(
+                        decide(&m, &call(rule, Change::Remember)),
+                        Decision::Ask,
+                        "{approval:?}, {rule:?}"
+                    );
+                }
+            }
+        }
+        // Deny still wins.
+        let m = mode(Autonomy::Interactive, Approval::AllowAll);
+        assert!(matches!(
+            decide(&m, &call(Deny, Change::Remember)),
+            Decision::Refuse(_)
+        ));
+    }
+
+    #[test]
+    fn remember_after_untrusted_is_refused_unless_from_the_owner() {
+        let m = mode(Autonomy::Interactive, Approval::AllowAll);
+        let proposed = Call {
+            untrusted: true,
+            ..call(Allow, Change::Remember)
+        };
+        match decide(&m, &proposed) {
+            Decision::Refuse(why) => assert!(why.contains("/remember"), "{why}"),
+            other => panic!("a fact proposed after a page was {other:?}"),
+        }
+        // `/approve` checks the protections again: still refused there.
+        assert!(protections(&m, &proposed).is_some());
+        let typed = Call {
+            from_owner: true,
+            ..proposed
+        };
+        assert_eq!(decide(&m, &typed), Decision::Ask);
+    }
+
+    #[test]
+    fn remember_defers_on_autopilot_and_is_refused_in_plan() {
+        for approval in [Approval::Manual, Approval::AllowAll] {
+            let autopilot = mode(Autonomy::Autopilot, approval);
+            assert!(matches!(
+                decide(&autopilot, &call(Allow, Change::Remember)),
+                Decision::Defer(_)
+            ));
+            let plan = mode(Autonomy::Plan, approval);
+            assert_eq!(
+                decide(&plan, &call(Allow, Change::Remember)),
+                Decision::Refuse(PLAN_REFUSAL.into())
+            );
+        }
     }
 }

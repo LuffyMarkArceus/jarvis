@@ -73,7 +73,23 @@ pub async fn run(args: EvalArgs) -> anyhow::Result<()> {
     let mut results = std::fs::File::create(&results_path)
         .with_context(|| format!("cannot create {}", results_path.display()))?;
 
+    // Recall by meaning as the owner's Jarvis would have it: the daemon's
+    // embedder, when it answers now. Offline there is no model to ask.
+    let wanted = if args.offline {
+        None
+    } else {
+        jarvis_core::orchestrator::embedder_for(&base)
+    };
+    let probe = match &wanted {
+        Some(e) => Some((e.model().to_string(), e.probe().await)),
+        None => None,
+    };
+    let recall = recall_note(probe.as_ref().map(|(m, a)| (m.as_str(), a)));
+    let embedder =
+        wanted.filter(|_| matches!(probe, Some((_, jarvis_core::embed::Availability::Ready))));
+
     let options = RunOptions {
+        embedder,
         provider: provider.clone(),
         grading,
         repeat: if args.record { 1 } else { args.repeat },
@@ -87,13 +103,14 @@ pub async fn run(args: EvalArgs) -> anyhow::Result<()> {
     };
 
     println!(
-        "Eval {}: {} case(s) x {} | {} {} | grading {:?}{}",
+        "Eval {}: {} case(s) x {} | {} {} | grading {:?} | {}{}",
         run_id,
         cases.len(),
         options.repeat,
         provider.name(),
         model,
         grading,
+        recall,
         if args.record {
             " | RECORDING tapes"
         } else {
@@ -486,6 +503,22 @@ pub async fn recall(
     Ok(())
 }
 
+/// How attempts recall, for the run header: by meaning only when the
+/// embedding model answers now.
+fn recall_note(probe: Option<(&str, &jarvis_core::embed::Availability)>) -> String {
+    use jarvis_core::embed::Availability;
+    match probe {
+        None => "recall by keyword".into(),
+        Some((model, Availability::Ready)) => format!("recall by meaning with {model}"),
+        Some((model, Availability::ModelMissing)) => {
+            format!("recall by keyword: {model} is not installed")
+        }
+        Some((model, Availability::Unreachable(why))) => {
+            format!("recall by keyword: cannot reach {model} ({why})")
+        }
+    }
+}
+
 fn merge(record: &mut Value, meta: &Value) {
     if let (Some(record), Some(meta)) = (record.as_object_mut(), meta.as_object()) {
         for (k, v) in meta {
@@ -514,5 +547,31 @@ fn git_sha() -> String {
         format!("{}-dirty", sha)
     } else {
         sha
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jarvis_core::embed::Availability;
+
+    #[test]
+    fn the_header_says_how_attempts_recall() {
+        assert_eq!(recall_note(None), "recall by keyword");
+        assert_eq!(
+            recall_note(Some(("nomic-embed-text", &Availability::Ready))),
+            "recall by meaning with nomic-embed-text"
+        );
+        assert_eq!(
+            recall_note(Some(("nomic-embed-text", &Availability::ModelMissing))),
+            "recall by keyword: nomic-embed-text is not installed"
+        );
+        assert_eq!(
+            recall_note(Some((
+                "nomic-embed-text",
+                &Availability::Unreachable("refused".into())
+            ))),
+            "recall by keyword: cannot reach nomic-embed-text (refused)"
+        );
     }
 }
