@@ -210,6 +210,8 @@ pub(super) struct TurnRecorder<'c> {
     pub(super) web_approved: std::sync::Mutex<Vec<Concern>>,
     /// Every address in what the model was shown this turn.
     pub(super) shown_urls: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// The owner's local-only facts, when this turn's prompt could hold them.
+    pub(super) local_facts: std::sync::Mutex<Vec<crate::memory::Fact>>,
     /// Whether any request of this turn went to a remote provider.
     pub(super) remote: std::sync::atomic::AtomicBool,
     /// The model and provider that answered, for the footer: with a local
@@ -252,6 +254,7 @@ impl<'c> TurnRecorder<'c> {
             approved: Default::default(),
             web_approved: Default::default(),
             shown_urls: Default::default(),
+            local_facts: Default::default(),
             remote: Default::default(),
             used: Default::default(),
             withheld: Default::default(),

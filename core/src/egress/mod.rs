@@ -52,6 +52,11 @@ pub struct Label {
     /// (`crate::taint`). Labels stored before this existed have none.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sources: BTreeSet<String>,
+    /// The local-only facts an answer repeats, by number
+    /// (`crate::facts::repeated`): its conversation asks before it goes to a
+    /// remote model.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub local_facts: BTreeSet<i64>,
 }
 
 impl Label {
@@ -104,8 +109,7 @@ impl Label {
     pub fn of(origin: Origin) -> Self {
         Label {
             origins: BTreeSet::from([origin]),
-            paths: BTreeSet::new(),
-            sources: BTreeSet::new(),
+            ..Label::default()
         }
     }
 
@@ -113,6 +117,7 @@ impl Label {
         self.origins.extend(other.origins.iter().copied());
         self.paths.extend(other.paths.iter().cloned());
         self.sources.extend(other.sources.iter().cloned());
+        self.local_facts.extend(other.local_facts.iter().copied());
     }
 }
 
@@ -240,6 +245,8 @@ fn normalize(path: &Path) -> PathBuf {
 pub struct Concern {
     pub origin: Origin,
     pub path: Option<String>,
+    /// A local-only fact an earlier answer repeats, by number.
+    pub fact: Option<i64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -249,6 +256,25 @@ pub enum Verdict {
     Ask(Vec<Concern>),
     /// Nothing to approve: at least one item is never sent.
     Never(Vec<Concern>),
+}
+
+/// The local-only facts these labels carry, except those in `shareable`.
+/// Asked about only when a conversation goes to a remote model: a web call
+/// has its own check of what it sends.
+pub fn fact_concerns(labels: &[Label], shareable: &BTreeSet<i64>) -> Vec<Concern> {
+    let facts: BTreeSet<i64> = labels
+        .iter()
+        .flat_map(|l| l.local_facts.iter().copied())
+        .filter(|id| !shareable.contains(id))
+        .collect();
+    facts
+        .into_iter()
+        .map(|id| Concern {
+            origin: Origin::Memory,
+            path: None,
+            fact: Some(id),
+        })
+        .collect()
 }
 
 /// May a request with these labels go to a remote provider?
@@ -265,6 +291,7 @@ pub fn check(labels: &[Label], policy: &Policy) -> Verdict {
             let concern = Concern {
                 origin: Origin::File,
                 path: Some(path.clone()),
+                fact: None,
             };
             if policy.never(Path::new(path)) {
                 note(&mut never, concern);
@@ -282,6 +309,7 @@ pub fn check(labels: &[Label], policy: &Policy) -> Verdict {
                     Concern {
                         origin: *origin,
                         path: None,
+                        fact: None,
                     },
                 );
             }
@@ -563,6 +591,7 @@ mod tests {
             Verdict::Ask(vec![Concern {
                 origin: Origin::File,
                 path: Some("/home/u/notes/todo.txt".into()),
+                fact: None,
             }])
         );
     }
@@ -750,6 +779,7 @@ mod tests {
         let file = |p: &str| Concern {
             origin: Origin::File,
             path: Some(p.into()),
+            fact: None,
         };
         assert_eq!(
             folders_to_allow(&[file("/n/a.txt"), file("/n/b.txt"), file("/p/c")]),
@@ -758,6 +788,7 @@ mod tests {
         let shell = Concern {
             origin: Origin::Shell,
             path: None,
+            fact: None,
         };
         assert!(folders_to_allow(&[file("/n/a.txt"), shell]).is_empty());
     }

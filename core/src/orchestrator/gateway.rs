@@ -70,6 +70,15 @@ pub(super) fn describe_concern(concern: &Concern) -> String {
     }
 }
 
+/// "fact" or "facts", and the numbers.
+fn numbered(facts: &[i64]) -> (&'static str, String) {
+    let ids: Vec<String> = facts.iter().map(i64::to_string).collect();
+    (
+        if ids.len() == 1 { "fact" } else { "facts" },
+        ids.join(", "),
+    )
+}
+
 impl Orchestrator {
     /// Every model request goes through here: the egress check, redaction,
     /// the call, and putting personal data back into what comes back.
@@ -170,7 +179,7 @@ impl Orchestrator {
 
     /// Why a request to a remote tier may not be sent (the answer to show),
     /// or `None` when it may: by policy, or because the user approved.
-    async fn refusal(
+    pub(super) async fn refusal(
         &self,
         cfg: &ModelConfig,
         client: &Arc<dyn Provider>,
@@ -181,7 +190,35 @@ impl Orchestrator {
     ) -> Option<String> {
         let mut labels = vec![system_label.clone()];
         labels.extend(egress::label(messages));
-        match egress::check(&labels, &self.egress_policy()) {
+        // This turn's own steps are not stored yet, so not labelled: a step
+        // the local model wrote before a spill may repeat a fact too.
+        let typed = || {
+            messages
+                .iter()
+                .filter(|m| m.role == "user")
+                .map(|m| m.content.as_str())
+        };
+        let local_facts = rec.local_facts.lock().unwrap().clone();
+        for m in messages {
+            if m.role == "assistant" && m.label.is_none() {
+                let calls = serde_json::to_string(&m.tool_calls).unwrap_or_default();
+                let wrote = format!("{}\n{calls}", m.content);
+                labels.push(Label {
+                    local_facts: crate::facts::repeated(&wrote, &local_facts, typed()),
+                    ..Label::default()
+                });
+            }
+        }
+        let facts = egress::fact_concerns(&labels, &self.shareable_facts());
+        let verdict = match egress::check(&labels, &self.egress_policy()) {
+            Verdict::Send if !facts.is_empty() => Verdict::Ask(facts),
+            Verdict::Ask(mut concerns) => {
+                concerns.extend(facts);
+                Verdict::Ask(concerns)
+            }
+            verdict => verdict,
+        };
+        match verdict {
             Verdict::Send => None,
             Verdict::Never(concerns) => Some(self.withheld(cfg, client, &concerns, true)),
             Verdict::Ask(concerns) => {
@@ -331,6 +368,7 @@ impl Orchestrator {
             return false;
         };
         let folders = egress::folders_to_allow(concerns);
+        let facts: Vec<i64> = concerns.iter().filter_map(|c| c.fact).collect();
         let mut choices = vec![Choice {
             key: 'y',
             label: "send once".into(),
@@ -340,14 +378,25 @@ impl Orchestrator {
                 key: 'a',
                 label: format!("always allow {}", folders.join(", ")),
             });
+        } else if facts.len() == concerns.len() {
+            let (noun, ids) = numbered(&facts);
+            choices.push(Choice {
+                key: 'a',
+                label: format!("always: {noun} {ids} may be shared"),
+            });
         }
         let args = json!({
             "provider": client.name(),
             "url": cfg.base_url,
-            "would_send": concerns.iter().map(describe_concern).collect::<Vec<_>>(),
+            "would_send": concerns.iter().map(|c| self.describe(c)).collect::<Vec<_>>(),
         });
         match confirm.choose(EGRESS_TOOL, &args, &choices).await {
             Some('a') => {
+                for fact in &facts {
+                    if let Err(e) = self.share_fact(*fact, true) {
+                        warn!("could not mark fact {} shareable: {}", fact, e);
+                    }
+                }
                 for folder in &folders {
                     if let Err(e) = egress::allow_folder(&self.allow_file(), folder) {
                         warn!("could not save allowed folder {}: {}", folder, e);
@@ -498,6 +547,28 @@ impl Orchestrator {
         }
     }
 
+    /// The facts the owner marked shareable, by number.
+    fn shareable_facts(&self) -> std::collections::BTreeSet<i64> {
+        let facts = self.memory.as_ref().and_then(|m| m.facts().ok());
+        let facts = facts.unwrap_or_default().into_iter();
+        facts.filter(|f| f.shareable).map(|f| f.id).collect()
+    }
+
+    /// [`describe_concern`], naming a fact by its text as well.
+    fn describe(&self, concern: &Concern) -> String {
+        let Some(id) = concern.fact else {
+            return describe_concern(concern);
+        };
+        let facts = self.memory.as_ref().and_then(|m| m.facts().ok());
+        match facts.unwrap_or_default().into_iter().find(|f| f.id == id) {
+            Some(fact) => format!(
+                "an earlier answer that repeats fact {id}, kept on this machine (\"{}\")",
+                fact.text
+            ),
+            None => "an earlier answer that repeats a fact you have since forgotten".into(),
+        }
+    }
+
     /// The answer for a request that was not sent.
     pub(super) fn withheld(
         &self,
@@ -506,7 +577,12 @@ impl Orchestrator {
         concerns: &[Concern],
         never: bool,
     ) -> String {
-        let items: Vec<String> = concerns.iter().map(describe_concern).collect();
+        let items: Vec<String> = concerns.iter().map(|c| self.describe(c)).collect();
+        let facts: Vec<i64> = concerns.iter().filter_map(|c| c.fact).collect();
+        let or_share = match numbered(&facts) {
+            _ if facts.is_empty() => String::new(),
+            (noun, ids) => format!(" To let {noun} {ids} go, use /share."),
+        };
         let why = if never {
             "which is never sent to a remote provider"
         } else {
@@ -514,7 +590,7 @@ impl Orchestrator {
         };
         format!(
             "Nothing was sent to {} ({}). This request would have included {}, {}.\n\n\
-             Ask without that content, use /local, or allow a folder with `jarvis egress allow <folder>`.",
+             Ask without that content, use /local, or allow a folder with `jarvis egress allow <folder>`.{or_share}",
             client.name(),
             cfg.base_url,
             items.join(", "),

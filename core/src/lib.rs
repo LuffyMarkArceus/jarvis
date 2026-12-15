@@ -13,6 +13,7 @@ pub mod egress;
 pub mod embed;
 pub mod error;
 pub mod eval;
+pub mod facts;
 pub mod ipc;
 pub mod lane;
 pub mod mcp;

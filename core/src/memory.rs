@@ -753,6 +753,11 @@ const RECALL_STOPWORDS: &[&str] = &[
     "with", "would", "you", "your",
 ];
 
+/// Whether `word` (lowercase) says nothing on its own.
+pub(crate) fn is_stopword(word: &str) -> bool {
+    RECALL_STOPWORDS.contains(&word)
+}
+
 /// Self-admissions that an answer was not sourced.
 ///
 /// Remembering these teaches the model its own past failure: the string "as of

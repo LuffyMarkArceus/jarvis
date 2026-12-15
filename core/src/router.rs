@@ -512,9 +512,56 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
         .map(|_| &s[prefix.len()..])
 }
 
+/// What "remember that ..." points at rather than states: "remember that song
+/// from the 90s" wants an answer, not a card. Singular, so "that" can only be
+/// "that one"; `/remember` takes anything.
+const POINTED_AT: &[&str] = &[
+    "album",
+    "app",
+    "article",
+    "bar",
+    "book",
+    "cafe",
+    "conversation",
+    "day",
+    "email",
+    "episode",
+    "film",
+    "game",
+    "girl",
+    "guy",
+    "joke",
+    "man",
+    "meme",
+    "moment",
+    "movie",
+    "night",
+    "one",
+    "paper",
+    "person",
+    "photo",
+    "picture",
+    "place",
+    "post",
+    "recipe",
+    "restaurant",
+    "scene",
+    "series",
+    "show",
+    "song",
+    "story",
+    "thing",
+    "time",
+    "trip",
+    "video",
+    "website",
+    "woman",
+    "year",
+];
+
 /// The fact in "remember that X", "please remember X" or `/remember X`, as
 /// typed: trimmed, without a closing "." or "!". Not "remember to ..."
-/// (a reminder) or a question.
+/// (a reminder), "remember that song ..." or a question.
 pub fn remember_request(input: &str) -> Option<String> {
     let raw = input.trim();
     let fact = if let Some(rest) = raw.strip_prefix("/remember") {
@@ -535,7 +582,13 @@ pub fn remember_request(input: &str) -> Option<String> {
         }
         let rest = rest.trim_start();
         match strip_prefix_ci(rest, "that ") {
-            Some(after) => after,
+            Some(after) => {
+                let first = words(after).into_iter().next().unwrap_or_default();
+                if POINTED_AT.contains(&first.as_str()) {
+                    return None;
+                }
+                after
+            }
             None if asked.is_some() && strip_prefix_ci(rest, "to ").is_none() => rest,
             None => return None,
         }
@@ -1894,6 +1947,8 @@ mod facts {
             ),
             ("please remember I take my tea black", "I take my tea black"),
             ("/remember The owner flies planes", "The owner flies planes"),
+            ("remember that Ada is my sister", "Ada is my sister"),
+            ("/remember that song is mine", "that song is mine"),
             (
                 "Jarvis, remember that I am left-handed!",
                 "I am left-handed",
@@ -1908,6 +1963,11 @@ mod facts {
         for input in [
             "remember to buy milk",
             "please remember to call mum",
+            // "that" points at something: a question in all but the mark.
+            "remember that song from the 90s with the whistling",
+            "Remember that time we broke the build?!",
+            "please remember that movie about the two magicians",
+            "jarvis, remember that one restaurant by the river",
             "do you remember my name?",
             "I remember that day",
             "remember that?",

@@ -404,6 +404,9 @@ pub(super) fn render_blocked_report(trace: &[ToolOutcome]) -> String {
         // Say *why* nothing ran. "Blocked by policy" is wrong when the user
         // themselves clicked no.
         let only_declined = blocked.iter().all(|t| t.status == OutcomeStatus::Declined);
+        let only_facts = blocked
+            .iter()
+            .all(|t| t.name == crate::tools::remember::NAME);
         let only_withheld = blocked.iter().all(|t| t.status == OutcomeStatus::Withheld);
         let only_untrusted = blocked.iter().all(|t| t.status == OutcomeStatus::Untrusted);
         let plan = blocked
@@ -414,6 +417,9 @@ pub(super) fn render_blocked_report(trace: &[ToolOutcome]) -> String {
                 "I did not run that - {}\n\n",
                 crate::modes::PLAN_REFUSAL
             ));
+        } else if only_declined && only_facts {
+            // They told Jarvis something; they did not ask for an action.
+            return "All right, I won't keep that.".into();
         } else if only_declined {
             out.push_str("I did not run that - you declined the confirmation prompt.\n\n");
         } else if only_untrusted {
