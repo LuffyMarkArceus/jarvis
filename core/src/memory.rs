@@ -68,6 +68,17 @@ pub struct Fact {
     pub updated_at: DateTime<Utc>,
 }
 
+/// A fact as it read at one moment: its number and when that text was
+/// written. The number alone is not enough - a new fact can take a forgotten
+/// one's - and an edit writes a new text. Sharing changes neither.
+pub type FactVersion = (i64, i64);
+
+impl Fact {
+    pub fn version(&self) -> FactVersion {
+        (self.id, self.updated_at.timestamp_micros())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MemoryManager {
     conn: Arc<Mutex<Connection>>,

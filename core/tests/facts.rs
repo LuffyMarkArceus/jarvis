@@ -50,6 +50,15 @@ impl Drop for Setup {
     }
 }
 
+impl Setup {
+    /// The same store, opened beside the running Jarvis.
+    fn memory(&self) -> jarvis_core::memory::MemoryManager {
+        let mut config = Config::default();
+        config.memory.db_path = self.dir.join("memory.db");
+        jarvis_core::memory::MemoryManager::new(config).unwrap()
+    }
+}
+
 fn jarvis(model: Arc<Script>, remote: bool) -> Setup {
     let dir = std::env::temp_dir().join(format!("jarvis-facts-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -389,7 +398,7 @@ async fn declining_a_fact_is_answered_plainly() {
             "memory.remember",
             json!({ "fact": "The owner's name is Ada" }),
         ),
-        answer("unused"),
+        answer("Good evening, Ada."),
     ]));
     let setup = jarvis(model, false);
     let conv = setup.jarvis.new_conversation();
@@ -399,6 +408,216 @@ async fn declining_a_fact_is_answered_plainly() {
         .run_turn(&conv, "my name is Ada", Some(&no), None, None)
         .await
         .unwrap();
-    assert_eq!(report.answer.trim(), "All right, I won't keep that.");
+    assert_eq!(
+        report.answer.trim(),
+        "All right, I won't keep that.\n\nGood evening, Ada."
+    );
+    assert!(facts(&setup).is_empty());
+}
+
+/// Keep a fact, answer locally with it, change the facts, then go remote.
+async fn after_changing(
+    local: &str,
+    change: impl Fn(&Setup),
+    question: &str,
+) -> (Setup, Arc<Script>, Cards) {
+    let (setup, remote) = both_tiers(vec![local]);
+    let yes = Cards::answering(Some('y'));
+    let cards = Cards::answering(Some('y'));
+    let before = setup.jarvis.new_conversation();
+    let conv = setup.jarvis.new_conversation();
+    let turn = |conv, input: String, who| {
+        let jarvis = &setup.jarvis;
+        async move { jarvis.run_turn(conv, &input, Some(who), None, None).await }
+    };
+    turn(&before, "/remember My locker code is 4417".into(), &yes)
+        .await
+        .unwrap();
+    turn(&conv, question.into(), &yes).await.unwrap();
+    change(&setup);
+    setup.jarvis.set_remote(&conv, true).unwrap();
+    turn(&conv, "tell me a joke".into(), &cards).await.unwrap();
+    (setup, remote, cards)
+}
+
+const LOCKER: &str = "what's the code of my locker?";
+
+fn would_send(cards: &Cards) -> String {
+    cards.seen.lock().unwrap()[0].1["would_send"].to_string()
+}
+
+fn keys(cards: &Cards) -> Vec<char> {
+    let seen = cards.seen.lock().unwrap();
+    seen[0].2.iter().map(|c| c.key).collect()
+}
+
+#[tokio::test]
+async fn a_reused_fact_number_does_not_stand_for_the_forgotten_fact() {
+    // Review, 2026-12-14: SQLite gives the next fact the forgotten one's
+    // number. Shareable, it let 4417 go; local, the card named tea.
+    for shareable in [true, false] {
+        let (_setup, _remote, cards) = after_changing(
+            "It's 4417.",
+            |setup| {
+                setup.jarvis.forget_fact(1).unwrap();
+                let tea = setup
+                    .memory()
+                    .add_fact("The owner likes tea", shareable, None)
+                    .unwrap();
+                assert_eq!(tea, 1, "the number is reused");
+            },
+            LOCKER,
+        )
+        .await;
+        assert_eq!(cards.tools(), ["egress.send"]);
+        let shown = would_send(&cards);
+        assert!(shown.contains("changed or forgotten"), "{shown}");
+        assert!(!shown.contains("tea"), "{shown}");
+        assert_eq!(keys(&cards), ['y'], "nothing to mark shareable");
+    }
+}
+
+#[tokio::test]
+async fn sharing_an_edited_fact_does_not_share_its_old_text() {
+    let (_setup, _remote, cards) = after_changing(
+        "It's 4417.",
+        |setup| {
+            setup.jarvis.edit_fact(1, "The owner has a locker").unwrap();
+            setup.jarvis.share_fact(1, true).unwrap();
+        },
+        LOCKER,
+    )
+    .await;
+    assert_eq!(cards.tools(), ["egress.send"]);
+}
+
+#[tokio::test]
+async fn unsharing_covers_answers_already_given() {
+    let (setup, _remote, cards) = after_changing(
+        "It's 4417.",
+        |setup| setup.jarvis.share_fact(1, true).unwrap(),
+        LOCKER,
+    )
+    .await;
+    assert!(cards.tools().is_empty(), "{:?}", cards.tools());
+    let conv = setup.jarvis.new_conversation();
+    let yes = Cards::answering(Some('y'));
+    let run = |input: &'static str, who| setup.jarvis.run_turn(&conv, input, Some(who), None, None);
+    run(LOCKER, &yes).await.unwrap();
+    setup.jarvis.share_fact(1, false).unwrap();
+    setup.jarvis.set_remote(&conv, true).unwrap();
+    let cards = Cards::answering(Some('y'));
+    run("tell me a joke", &cards).await.unwrap();
+    assert_eq!(cards.tools(), ["egress.send"]);
+}
+
+#[tokio::test]
+async fn confirming_a_guess_about_the_owner_repeats_the_fact() {
+    let (_setup, _remote, cards) =
+        after_changing("It is 4417.", |_| {}, "is my locker code 4417 or 4471?").await;
+    assert_eq!(cards.tools(), ["egress.send"]);
+}
+
+#[tokio::test]
+async fn a_withheld_request_does_not_write_the_fact_into_the_conversation() {
+    let (setup, _remote) = both_tiers(vec!["You drive a grey Corolla."]);
+    let yes = Cards::answering(Some('y'));
+    let other = setup.jarvis.new_conversation();
+    let conv = setup.jarvis.new_conversation();
+    let run =
+        |conv, input: &'static str, who| setup.jarvis.run_turn(conv, input, Some(who), None, None);
+    run(&other, "/remember I drive a grey Corolla", &yes)
+        .await
+        .unwrap();
+    run(&conv, "what car do I have?", &yes).await.unwrap();
+    setup.jarvis.set_remote(&conv, true).unwrap();
+    let no = Cards::answering(None);
+    let report = run(&conv, "tell me a joke", &no).await.unwrap();
+    assert!(report.answer.contains("fact 1"), "{}", report.answer);
+    assert!(report.answer.contains("/share"), "{}", report.answer);
+    assert!(!report.answer.contains("Corolla"), "{}", report.answer);
+}
+
+#[tokio::test]
+async fn a_local_answer_in_a_remote_conversation_is_labelled_too() {
+    // "Answer with the local model instead": it read the earlier answer.
+    let (setup, _remote) = both_tiers(vec![
+        "You drive a grey Corolla.",
+        "Your grey Corolla takes 5W-30.",
+        "It is sunny.",
+    ]);
+    struct LocalOnly;
+    #[async_trait::async_trait]
+    impl ConfirmationHandler for LocalOnly {
+        async fn confirm(&self, tool: &str, _args: &Value) -> bool {
+            tool == "egress.local"
+        }
+        async fn choose(&self, _: &str, _: &Value, _: &[Choice]) -> Option<char> {
+            None
+        }
+    }
+    let yes = Cards::answering(Some('y'));
+    let other = setup.jarvis.new_conversation();
+    let conv = setup.jarvis.new_conversation();
+    let jarvis = &setup.jarvis;
+    jarvis
+        .run_turn(
+            &other,
+            "/remember I drive a grey Corolla",
+            Some(&yes),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    jarvis
+        .run_turn(&conv, "what car do I have?", Some(&yes), None, None)
+        .await
+        .unwrap();
+    jarvis.set_remote(&conv, true).unwrap();
+    let report = jarvis
+        .run_turn(
+            &conv,
+            "which oil does it take?",
+            Some(&LocalOnly),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.answer, "Your grey Corolla takes 5W-30.");
+    let stored = setup.memory().get_all_messages(&conv.id).unwrap();
+    let label = stored.last().unwrap().label.clone().unwrap_or_default();
+    assert!(!label.facts.is_empty(), "{label:?}");
+}
+
+#[tokio::test]
+async fn the_rest_of_a_request_is_answered_when_its_fact_is_not_kept() {
+    // Review, 2026-12-14: "I'm allergic to peanuts, suggest a quick dinner"
+    // and a no got "All right, I won't keep that." and no dinner.
+    let script = || {
+        Arc::new(Script::new(vec![
+            call(
+                "memory.remember",
+                json!({ "fact": "The owner is allergic to peanuts" }),
+            ),
+            answer("Try an omelette."),
+        ]))
+    };
+    let input = "I'm allergic to peanuts, suggest a quick dinner";
+    let setup = jarvis(script(), false);
+    let conv = setup.jarvis.new_conversation();
+    let no = Cards::answering(None);
+    let run = setup.jarvis.run_turn(&conv, input, Some(&no), None, None);
+    let said = run.await.unwrap().answer;
+    assert_eq!(said, "All right, I won't keep that.\n\nTry an omelette.");
+    // Nobody to ask: not stored, and still answered.
+    let setup = jarvis(script(), false);
+    let conv = setup.jarvis.new_conversation();
+    let run = setup.jarvis.run_turn(&conv, input, None, None, None);
+    let said = run.await.unwrap().answer;
+    assert!(said.contains("Try an omelette."), "{said}");
+    assert!(said.contains("Not stored"), "{said}");
+    assert!(!said.contains("permissions allow"), "{said}");
     assert!(facts(&setup).is_empty());
 }

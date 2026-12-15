@@ -9,6 +9,7 @@ pub mod redact;
 
 use crate::config::ModelConfig;
 use crate::error::{JarvisError, Result};
+use crate::memory::FactVersion;
 use crate::model::ChatMessage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -52,11 +53,11 @@ pub struct Label {
     /// (`crate::taint`). Labels stored before this existed have none.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sources: BTreeSet<String>,
-    /// The local-only facts an answer repeats, by number
-    /// (`crate::facts::repeated`): its conversation asks before it goes to a
-    /// remote model.
+    /// The owner's facts an answer repeats (`crate::facts::repeated`). Its
+    /// conversation asks before it goes to a remote model, unless each is
+    /// shareable then.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub local_facts: BTreeSet<i64>,
+    pub facts: BTreeSet<FactVersion>,
 }
 
 impl Label {
@@ -117,7 +118,7 @@ impl Label {
         self.origins.extend(other.origins.iter().copied());
         self.paths.extend(other.paths.iter().cloned());
         self.sources.extend(other.sources.iter().cloned());
-        self.local_facts.extend(other.local_facts.iter().copied());
+        self.facts.extend(other.facts.iter().copied());
     }
 }
 
@@ -245,8 +246,8 @@ fn normalize(path: &Path) -> PathBuf {
 pub struct Concern {
     pub origin: Origin,
     pub path: Option<String>,
-    /// A local-only fact an earlier answer repeats, by number.
-    pub fact: Option<i64>,
+    /// A fact an earlier answer repeats, which may not be shared.
+    pub fact: Option<FactVersion>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -258,21 +259,21 @@ pub enum Verdict {
     Never(Vec<Concern>),
 }
 
-/// The local-only facts these labels carry, except those in `shareable`.
+/// The facts these labels carry, except those in `shareable`.
 /// Asked about only when a conversation goes to a remote model: a web call
 /// has its own check of what it sends.
-pub fn fact_concerns(labels: &[Label], shareable: &BTreeSet<i64>) -> Vec<Concern> {
-    let facts: BTreeSet<i64> = labels
+pub fn fact_concerns(labels: &[Label], shareable: &BTreeSet<FactVersion>) -> Vec<Concern> {
+    let facts: BTreeSet<FactVersion> = labels
         .iter()
-        .flat_map(|l| l.local_facts.iter().copied())
-        .filter(|id| !shareable.contains(id))
+        .flat_map(|l| l.facts.iter().copied())
+        .filter(|fact| !shareable.contains(fact))
         .collect();
     facts
         .into_iter()
-        .map(|id| Concern {
+        .map(|fact| Concern {
             origin: Origin::Memory,
             path: None,
-            fact: Some(id),
+            fact: Some(fact),
         })
         .collect()
 }

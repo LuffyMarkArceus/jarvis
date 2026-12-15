@@ -512,9 +512,8 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
         .map(|_| &s[prefix.len()..])
 }
 
-/// What "remember that ..." points at rather than states: "remember that song
-/// from the 90s" wants an answer, not a card. Singular, so "that" can only be
-/// "that one"; `/remember` takes anything.
+/// What "remember that ..." can point at rather than state: "remember that
+/// song from the 90s" wants an answer, not a card.
 const POINTED_AT: &[&str] = &[
     "album",
     "app",
@@ -559,6 +558,34 @@ const POINTED_AT: &[&str] = &[
     "year",
 ];
 
+/// What follows the noun when "that" points at it.
+const POINTING: &[&str] = &[
+    "about", "at", "by", "from", "he", "i", "in", "on", "she", "that", "they", "we", "when",
+    "where", "which", "who", "with", "you",
+];
+
+/// Words that begin a statement: "remember that my place in the queue is 3".
+const STATING: &[&str] = &[
+    "a", "all", "an", "any", "each", "every", "her", "his", "i", "it", "its", "my", "no", "our",
+    "the", "their", "there", "these", "this", "those", "we", "you", "your",
+];
+
+/// Whether `after` ("song from the 90s ...") names a thing rather than says
+/// something about it ("movie night is on Fridays"). Unsure is a statement:
+/// a card too many costs a key, a fact not kept is lost.
+fn points_at(after: &str) -> bool {
+    let w = words(after);
+    let named = |i: usize| {
+        w.get(i).is_some_and(|x| POINTED_AT.contains(&x.as_str()))
+            && w.get(i + 1)
+                .is_none_or(|next| POINTING.contains(&next.as_str()))
+    };
+    named(0)
+        || (named(1)
+            && w.first()
+                .is_some_and(|first| !STATING.contains(&first.as_str())))
+}
+
 /// The fact in "remember that X", "please remember X" or `/remember X`, as
 /// typed: trimmed, without a closing "." or "!". Not "remember to ..."
 /// (a reminder), "remember that song ..." or a question.
@@ -582,13 +609,8 @@ pub fn remember_request(input: &str) -> Option<String> {
         }
         let rest = rest.trim_start();
         match strip_prefix_ci(rest, "that ") {
-            Some(after) => {
-                let first = words(after).into_iter().next().unwrap_or_default();
-                if POINTED_AT.contains(&first.as_str()) {
-                    return None;
-                }
-                after
-            }
+            Some(after) if points_at(after) => return None,
+            Some(after) => after,
             None if asked.is_some() && strip_prefix_ci(rest, "to ").is_none() => rest,
             None => return None,
         }
@@ -1948,6 +1970,23 @@ mod facts {
             ("please remember I take my tea black", "I take my tea black"),
             ("/remember The owner flies planes", "The owner flies planes"),
             ("remember that Ada is my sister", "Ada is my sister"),
+            // These state something, though they start like "that song".
+            (
+                "remember that one of my daughters is allergic to nuts",
+                "one of my daughters is allergic to nuts",
+            ),
+            (
+                "remember that movie night is on Fridays",
+                "movie night is on Fridays",
+            ),
+            (
+                "remember that book club meets on Tuesdays",
+                "book club meets on Tuesdays",
+            ),
+            (
+                "remember that my place in the queue is 3",
+                "my place in the queue is 3",
+            ),
             ("/remember that song is mine", "that song is mine"),
             (
                 "Jarvis, remember that I am left-handed!",
@@ -1968,6 +2007,9 @@ mod facts {
             "Remember that time we broke the build?!",
             "please remember that movie about the two magicians",
             "jarvis, remember that one restaurant by the river",
+            "remember that old song from the 90s",
+            "remember that time I broke the build",
+            "remember that joke!",
             "do you remember my name?",
             "I remember that day",
             "remember that?",

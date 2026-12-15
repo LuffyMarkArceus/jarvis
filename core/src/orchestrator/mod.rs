@@ -890,7 +890,7 @@ impl Orchestrator {
             .map(|(model, _)| model.clone());
         // Only what this answer says: an earlier one carries its own.
         let mut label = rec.label();
-        label.local_facts = self.facts_repeated(rec, &answer);
+        label.facts = self.written_label(rec, &answer).facts;
         self.persist_assistant(conv, &answer, &label, model.as_deref());
         Ok((answer, plan))
     }

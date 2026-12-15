@@ -71,13 +71,16 @@ pub(super) fn describe_concern(concern: &Concern) -> String {
 }
 
 /// "fact" or "facts", and the numbers.
-fn numbered(facts: &[i64]) -> (&'static str, String) {
-    let ids: Vec<String> = facts.iter().map(i64::to_string).collect();
-    (
-        if ids.len() == 1 { "fact" } else { "facts" },
-        ids.join(", "),
-    )
+fn numbered(facts: &[crate::memory::Fact]) -> String {
+    let ids: Vec<String> = facts.iter().map(|f| f.id.to_string()).collect();
+    let noun = if ids.len() == 1 { "fact" } else { "facts" };
+    format!("{noun} {}", ids.join(", "))
 }
+
+/// A card shows at most this many facts in full, and offers to share them for
+/// good only then: a longer list can run off a small window, and "always"
+/// must not cover a fact the owner could not read.
+const FACTS_ON_A_CARD: usize = 3;
 
 impl Orchestrator {
     /// Every model request goes through here: the egress check, redaction,
@@ -190,25 +193,6 @@ impl Orchestrator {
     ) -> Option<String> {
         let mut labels = vec![system_label.clone()];
         labels.extend(egress::label(messages));
-        // This turn's own steps are not stored yet, so not labelled: a step
-        // the local model wrote before a spill may repeat a fact too.
-        let typed = || {
-            messages
-                .iter()
-                .filter(|m| m.role == "user")
-                .map(|m| m.content.as_str())
-        };
-        let local_facts = rec.local_facts.lock().unwrap().clone();
-        for m in messages {
-            if m.role == "assistant" && m.label.is_none() {
-                let calls = serde_json::to_string(&m.tool_calls).unwrap_or_default();
-                let wrote = format!("{}\n{calls}", m.content);
-                labels.push(Label {
-                    local_facts: crate::facts::repeated(&wrote, &local_facts, typed()),
-                    ..Label::default()
-                });
-            }
-        }
         let facts = egress::fact_concerns(&labels, &self.shareable_facts());
         let verdict = match egress::check(&labels, &self.egress_policy()) {
             Verdict::Send if !facts.is_empty() => Verdict::Ask(facts),
@@ -368,7 +352,7 @@ impl Orchestrator {
             return false;
         };
         let folders = egress::folders_to_allow(concerns);
-        let facts: Vec<i64> = concerns.iter().filter_map(|c| c.fact).collect();
+        let facts = self.facts_in(concerns);
         let mut choices = vec![Choice {
             key: 'y',
             label: "send once".into(),
@@ -378,23 +362,22 @@ impl Orchestrator {
                 key: 'a',
                 label: format!("always allow {}", folders.join(", ")),
             });
-        } else if facts.len() == concerns.len() {
-            let (noun, ids) = numbered(&facts);
+        } else if facts.len() == concerns.len() && facts.len() <= FACTS_ON_A_CARD {
             choices.push(Choice {
                 key: 'a',
-                label: format!("always: {noun} {ids} may be shared"),
+                label: format!("always: {} may be shared", numbered(&facts)),
             });
         }
         let args = json!({
             "provider": client.name(),
             "url": cfg.base_url,
-            "would_send": concerns.iter().map(|c| self.describe(c)).collect::<Vec<_>>(),
+            "would_send": self.describe(concerns, true),
         });
         match confirm.choose(EGRESS_TOOL, &args, &choices).await {
             Some('a') => {
                 for fact in &facts {
-                    if let Err(e) = self.share_fact(*fact, true) {
-                        warn!("could not mark fact {} shareable: {}", fact, e);
+                    if let Err(e) = self.share_fact(fact.id, true) {
+                        warn!("could not mark fact {} shareable: {}", fact.id, e);
                     }
                 }
                 for folder in &folders {
@@ -547,26 +530,57 @@ impl Orchestrator {
         }
     }
 
-    /// The facts the owner marked shareable, by number.
-    fn shareable_facts(&self) -> std::collections::BTreeSet<i64> {
+    /// The facts that may go to a remote model, as they read now.
+    fn shareable_facts(&self) -> std::collections::BTreeSet<crate::memory::FactVersion> {
         let facts = self.memory.as_ref().and_then(|m| m.facts().ok());
         let facts = facts.unwrap_or_default().into_iter();
-        facts.filter(|f| f.shareable).map(|f| f.id).collect()
+        facts.filter(|f| f.shareable).map(|f| f.version()).collect()
     }
 
-    /// [`describe_concern`], naming a fact by its text as well.
-    fn describe(&self, concern: &Concern) -> String {
-        let Some(id) = concern.fact else {
-            return describe_concern(concern);
-        };
+    /// The facts behind `concerns` that still read as they did then.
+    fn facts_in(&self, concerns: &[Concern]) -> Vec<crate::memory::Fact> {
         let facts = self.memory.as_ref().and_then(|m| m.facts().ok());
-        match facts.unwrap_or_default().into_iter().find(|f| f.id == id) {
-            Some(fact) => format!(
-                "an earlier answer that repeats fact {id}, kept on this machine (\"{}\")",
-                fact.text
-            ),
-            None => "an earlier answer that repeats a fact you have since forgotten".into(),
+        let mut facts = facts.unwrap_or_default();
+        facts.retain(|f| concerns.iter().any(|c| c.fact == Some(f.version())));
+        facts.sort_by_key(|f| f.id);
+        facts
+    }
+
+    /// What `concerns` would send, for a card (`full`: with the facts' text)
+    /// or for an answer, which is stored in the conversation.
+    fn describe(&self, concerns: &[Concern], full: bool) -> Vec<String> {
+        let mut items: Vec<String> = concerns
+            .iter()
+            .filter(|c| c.fact.is_none())
+            .map(describe_concern)
+            .collect();
+        let facts = self.facts_in(concerns);
+        if !facts.is_empty() {
+            let mut item = format!("an earlier answer that repeats {}", numbered(&facts));
+            if full {
+                let texts: Vec<String> = facts
+                    .iter()
+                    .take(FACTS_ON_A_CARD)
+                    .map(|f| format!("\"{}\"", taint::printable(&f.text.replace('\n', " "))))
+                    .collect();
+                let more = if facts.len() > FACTS_ON_A_CARD {
+                    ", ..."
+                } else {
+                    ""
+                };
+                item.push_str(&format!(
+                    ", kept on this machine ({}{more})",
+                    texts.join(", ")
+                ));
+            }
+            items.push(item);
         }
+        if concerns.iter().filter(|c| c.fact.is_some()).count() > facts.len() {
+            items.push(
+                "an earlier answer that repeats a fact you have since changed or forgotten".into(),
+            );
+        }
+        items
     }
 
     /// The answer for a request that was not sent.
@@ -577,11 +591,12 @@ impl Orchestrator {
         concerns: &[Concern],
         never: bool,
     ) -> String {
-        let items: Vec<String> = concerns.iter().map(|c| self.describe(c)).collect();
-        let facts: Vec<i64> = concerns.iter().filter_map(|c| c.fact).collect();
-        let or_share = match numbered(&facts) {
-            _ if facts.is_empty() => String::new(),
-            (noun, ids) => format!(" To let {noun} {ids} go, use /share."),
+        let items = self.describe(concerns, false);
+        let facts = self.facts_in(concerns);
+        let or_share = if facts.is_empty() {
+            String::new()
+        } else {
+            format!(" To let {} go, use /share.", numbered(&facts))
         };
         let why = if never {
             "which is never sent to a remote provider"

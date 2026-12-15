@@ -179,7 +179,8 @@ impl Orchestrator {
     }
 
     /// The ambiguous case: the model may call a tool, and the result is
-    /// rendered deterministically.
+    /// rendered deterministically. A fact that was not kept is said first,
+    /// whatever the turn then answers.
     pub(super) async fn model_with_tools(
         &self,
         input: &str,
@@ -188,6 +189,28 @@ impl Orchestrator {
         confirm: Option<&dyn ConfirmationHandler>,
         cancel: Option<&Cancellation>,
         rec: &TurnRecorder<'_>,
+    ) -> Result<String> {
+        let mut trace: Vec<ToolOutcome> = Vec::new();
+        let answer = self
+            .tool_rounds(input, history, plan, confirm, cancel, rec, &mut trace)
+            .await?;
+        Ok(match fact_not_kept(&trace) {
+            Some(note) if !answer.contains(&note) => format!("{note}\n\n{answer}"),
+            _ => answer,
+        })
+    }
+
+    /// The rounds of [`Self::model_with_tools`]; what ran goes in `trace`.
+    #[allow(clippy::too_many_arguments)]
+    async fn tool_rounds(
+        &self,
+        input: &str,
+        history: &[Message],
+        plan: &TurnPlan,
+        confirm: Option<&dyn ConfirmationHandler>,
+        cancel: Option<&Cancellation>,
+        rec: &TurnRecorder<'_>,
+        trace: &mut Vec<ToolOutcome>,
     ) -> Result<String> {
         // While its rounds run, this turn takes steers (6.7a); however it
         // ends, it stops taking them.
@@ -228,7 +251,6 @@ impl Orchestrator {
         // How many leading messages are history. Everything after them is the
         // current request and the tool trace, which must never be dropped.
         let mut history_len = messages.len().saturating_sub(1);
-        let mut trace: Vec<ToolOutcome> = Vec::new();
 
         // A web question with no URL starts with a search, decided here rather
         // than by the model. Measured on llama3.2:1b with `search` and `fetch`
@@ -248,10 +270,10 @@ impl Orchestrator {
             let search_blocked = outcomes.first().is_some_and(|o| o.status.is_blocked());
             trace.extend(outcomes);
             if search_blocked {
-                return Ok(render_blocked_report(&trace));
+                return Ok(render_blocked_report(trace));
             }
             if cancel.is_some_and(Cancellation::is_cancelled) {
-                return self.cancelled_result(&trace);
+                return self.cancelled_result(trace);
             }
         }
 
@@ -269,7 +291,7 @@ impl Orchestrator {
             trace.iter().map(|o| call_key(&o.name, &o.args)).collect();
         for round in 0..max_rounds {
             if cancel.is_some_and(Cancellation::is_cancelled) {
-                return self.cancelled_result(&trace);
+                return self.cancelled_result(trace);
             }
             self.take_steers_into(&mut messages, rec);
 
@@ -283,7 +305,7 @@ impl Orchestrator {
             let turn = match reply {
                 Ok(ModelReply::Turn(t)) => *t,
                 Ok(ModelReply::Withheld(answer)) => return Ok(answer),
-                Err(JarvisError::Cancelled) => return self.cancelled_result(&trace),
+                Err(JarvisError::Cancelled) => return self.cancelled_result(trace),
                 Err(e) => {
                     info!("Model unavailable: {}, using fallback", e);
                     rec.model_failed(&e);
@@ -301,10 +323,17 @@ impl Orchestrator {
 
             // Native function calling.
             if let Some(calls) = turn.message.tool_calls.as_ref().filter(|c| !c.is_empty()) {
-                messages.push(ChatMessage::assistant_with_tool_calls(
-                    &turn.message.content,
-                    calls.clone(),
-                ));
+                // The arguments are the model's words too: a step of this
+                // turn can leave with a spill before it is ever stored.
+                let wrote = format!(
+                    "{}\n{}",
+                    turn.message.content,
+                    serde_json::to_string(calls).unwrap_or_default()
+                );
+                messages.push(
+                    ChatMessage::assistant_with_tool_calls(&turn.message.content, calls.clone())
+                        .with_label(self.written_label(rec, &wrote)),
+                );
                 let mut progressed = false;
                 for call in calls {
                     let args = normalize_arguments(call.function.arguments.clone());
@@ -324,13 +353,13 @@ impl Orchestrator {
                     );
                     trace.push(outcome);
                     if cancel.is_some_and(Cancellation::is_cancelled) {
-                        return self.cancelled_result(&trace);
+                        return self.cancelled_result(trace);
                     }
                 }
                 if cancel.is_some_and(Cancellation::is_cancelled) {
-                    return self.cancelled_result(&trace);
+                    return self.cancelled_result(trace);
                 }
-                if let Some(report) = blocked_report(&trace) {
+                if let Some(report) = blocked_report(trace) {
                     return Ok(report);
                 }
                 // A round of nothing but repeats is a model going in circles.
@@ -355,7 +384,10 @@ impl Orchestrator {
                 if fresh.is_empty() {
                     break;
                 }
-                messages.push(ChatMessage::text("assistant", &turn.message.content));
+                messages.push(
+                    ChatMessage::text("assistant", &turn.message.content)
+                        .with_label(self.written_label(rec, &turn.message.content)),
+                );
                 for call in fresh {
                     let outcome = self.execute_text_call(call, plan, confirm, rec).await;
                     // Sent with the user role, but it is the tool's output:
@@ -370,13 +402,13 @@ impl Orchestrator {
                     );
                     trace.push(outcome);
                     if cancel.is_some_and(Cancellation::is_cancelled) {
-                        return self.cancelled_result(&trace);
+                        return self.cancelled_result(trace);
                     }
                 }
                 if cancel.is_some_and(Cancellation::is_cancelled) {
-                    return self.cancelled_result(&trace);
+                    return self.cancelled_result(trace);
                 }
-                if let Some(report) = blocked_report(&trace) {
+                if let Some(report) = blocked_report(trace) {
                     return Ok(report);
                 }
                 continue;
@@ -392,7 +424,10 @@ impl Orchestrator {
             // A plain answer - unless the owner steered meanwhile and a
             // round is left: then the model hears it and answers again.
             if round + 1 < max_rounds && rec.conversation.has_steers() {
-                messages.push(ChatMessage::text("assistant", &turn.message.content));
+                messages.push(
+                    ChatMessage::text("assistant", &turn.message.content)
+                        .with_label(self.written_label(rec, &turn.message.content)),
+                );
                 continue;
             }
             let answer = final_answer(&turn.message.content);
@@ -400,10 +435,10 @@ impl Orchestrator {
                 return Ok(if trace.is_empty() {
                     self.empty_answer(input)
                 } else {
-                    render_execution_report(&trace)
+                    render_execution_report(trace)
                 });
             }
-            return Ok(self.grounded_answer(answer, input, &trace, &messages, plan.web));
+            return Ok(self.grounded_answer(answer, input, trace, &messages, plan.web));
         }
 
         // Out of rounds, or going in circles. If a tool found anything, ask
@@ -431,11 +466,11 @@ impl Orchestrator {
                     || parser::looks_like_tool_call(content);
                 let answer = final_answer(content);
                 if !calls_tool && !answer.is_empty() {
-                    return Ok(self.grounded_answer(answer, input, &trace, &messages, plan.web));
+                    return Ok(self.grounded_answer(answer, input, trace, &messages, plan.web));
                 }
             }
         }
-        Ok(render_execution_report(&trace))
+        Ok(render_execution_report(trace))
     }
 
     /// The deterministic opening of a web turn: search, then read the top hit.

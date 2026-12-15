@@ -339,10 +339,12 @@ impl Orchestrator {
         let prompt = with_mode_line(prompt, &rec.pinned.mode);
         // Facts carry the memory label, which counts as private: on a web
         // turn every search would then ask first (spec, 8b).
-        let facts = match (&self.memory, web) {
-            (Some(memory), false) => memory.facts().unwrap_or_default(),
-            _ => Vec::new(),
-        };
+        let stored = self.memory.as_ref().and_then(|m| m.facts().ok());
+        let stored = stored.unwrap_or_default();
+        // Every turn, web and remote ones too: an earlier answer may repeat a
+        // fact, and what this turn writes from it is labelled as well.
+        rec.facts.lock().unwrap().clone_from(&stored);
+        let facts = if web { Vec::new() } else { stored };
         // A spilled request goes to the remote tier, and a remote model gets
         // nothing from other conversations (owner, 2026-11-30) and only the
         // facts the owner marked shareable (owner, 2026-12-12).
@@ -372,7 +374,6 @@ impl Orchestrator {
             .unwrap_or_default();
         let (prompt, facts_label) =
             with_facts(append_recall(prompt, block), facts_block(&facts, false));
-        *rec.local_facts.lock().unwrap() = facts.into_iter().filter(|f| !f.shareable).collect();
         label.absorb(&facts_label);
         Recalled {
             prompt,
@@ -517,17 +518,13 @@ impl Orchestrator {
         )
     }
 
-    /// The local-only facts this turn's `answer` repeats in words the owner
-    /// did not type in the conversation. None when the remote tier wrote it:
-    /// it was never given them.
-    pub(super) fn facts_repeated(
-        &self,
-        rec: &TurnRecorder<'_>,
-        answer: &str,
-    ) -> std::collections::BTreeSet<i64> {
-        let facts = rec.local_facts.lock().unwrap();
-        if facts.is_empty() || rec.spilled.load(std::sync::atomic::Ordering::Relaxed) {
-            return Default::default();
+    /// The label of `text` the model just wrote in this turn: the owner's
+    /// facts it repeats, which they did not tell it in this conversation.
+    /// Nothing when the remote tier wrote it: what it knows already left.
+    pub(super) fn written_label(&self, rec: &TurnRecorder<'_>, text: &str) -> Label {
+        let facts = rec.facts.lock().unwrap();
+        if facts.is_empty() || rec.last_remote.load(std::sync::atomic::Ordering::Relaxed) {
+            return Label::default();
         }
         let said = self
             .memory
@@ -538,7 +535,10 @@ impl Orchestrator {
             .iter()
             .filter(|m| m.role == "user")
             .map(|m| m.content.as_str());
-        crate::facts::repeated(answer, &facts, typed)
+        Label {
+            facts: crate::facts::repeated(text, &facts, typed),
+            ..Label::default()
+        }
     }
 
     pub(super) fn persist_assistant(

@@ -817,27 +817,30 @@ fn fact(id: i64, text: &str, shareable: bool) -> crate::memory::Fact {
 /// Newest first, as `MemoryManager::facts` returns them.
 #[tokio::test]
 async fn a_step_of_this_turn_that_repeats_a_local_fact_asks_before_a_spill() {
-    // The step is not stored yet, so nothing has labelled it.
+    // The step is not stored yet: it is labelled as it is written, unless
+    // the remote model wrote it.
     let (jarvis, dir) = web_jarvis();
     let conv = jarvis.new_conversation();
-    let refused = |said: &'static str| {
+    let refused = |said: &'static str, by_remote: bool| {
         let (jarvis, conv) = (&jarvis, &conv);
         async move {
             let rec = TurnRecorder::new(conv);
-            *rec.local_facts.lock().unwrap() =
-                vec![fact(3, "The owner drives a grey Corolla", false)];
+            *rec.facts.lock().unwrap() = vec![fact(3, "The owner drives a grey Corolla", false)];
             let (cfg, client) = jarvis.turn_tier(&rec);
+            rec.used(&cfg, "script", by_remote);
             let messages = [
                 ChatMessage::text("user", "which tyres do I need?"),
-                ChatMessage::text("assistant", said),
+                ChatMessage::text("assistant", said).with_label(jarvis.written_label(&rec, said)),
             ];
             jarvis
                 .refusal(&cfg, &client, &Label::default(), &messages, None, &rec)
                 .await
         }
     };
-    assert!(refused("Looking up tyres for a Corolla.").await.is_some());
-    assert_eq!(refused("Looking up tyres.").await, None);
+    let step = "Looking up tyres for a Corolla.";
+    assert!(refused(step, false).await.is_some());
+    assert_eq!(refused(step, true).await, None);
+    assert_eq!(refused("Looking up tyres.", false).await, None);
     let _ = std::fs::remove_dir_all(dir);
 }
 

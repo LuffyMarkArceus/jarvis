@@ -404,9 +404,6 @@ pub(super) fn render_blocked_report(trace: &[ToolOutcome]) -> String {
         // Say *why* nothing ran. "Blocked by policy" is wrong when the user
         // themselves clicked no.
         let only_declined = blocked.iter().all(|t| t.status == OutcomeStatus::Declined);
-        let only_facts = blocked
-            .iter()
-            .all(|t| t.name == crate::tools::remember::NAME);
         let only_withheld = blocked.iter().all(|t| t.status == OutcomeStatus::Withheld);
         let only_untrusted = blocked.iter().all(|t| t.status == OutcomeStatus::Untrusted);
         let plan = blocked
@@ -417,9 +414,6 @@ pub(super) fn render_blocked_report(trace: &[ToolOutcome]) -> String {
                 "I did not run that - {}\n\n",
                 crate::modes::PLAN_REFUSAL
             ));
-        } else if only_declined && only_facts {
-            // They told Jarvis something; they did not ask for an action.
-            return "All right, I won't keep that.".into();
         } else if only_declined {
             out.push_str("I did not run that - you declined the confirmation prompt.\n\n");
         } else if only_untrusted {
@@ -489,6 +483,10 @@ pub(super) fn render_execution_report(trace: &[ToolOutcome]) -> String {
     if trace.is_empty() {
         return "I could not complete that request.".to_string();
     }
+    // Nothing ran and nothing was asked for: only a fact was not kept.
+    if trace.iter().all(is_fact_not_kept) {
+        return fact_not_kept(trace).unwrap_or_default();
+    }
 
     let mut out = String::from(REPORT_OPENINGS[0]);
     out.push_str("\n\n");
@@ -518,12 +516,29 @@ pub(super) fn indent(text: &str, n: usize) -> String {
         .join("\n")
 }
 
+/// A fact the model proposed and the owner, or the gate, did not let in.
+/// They told Jarvis something; they did not ask for an action. So it does not
+/// end the turn: the rest of what they said is answered.
+fn is_fact_not_kept(t: &ToolOutcome) -> bool {
+    t.status.is_blocked() && t.name == crate::tools::remember::NAME
+}
+
+/// What to say before the answer about a fact that was not kept.
+pub(super) fn fact_not_kept(trace: &[ToolOutcome]) -> Option<String> {
+    let t = trace.iter().rev().find(|t| is_fact_not_kept(t))?;
+    Some(if t.status == OutcomeStatus::Declined {
+        "All right, I won't keep that.".into()
+    } else {
+        t.output.clone()
+    })
+}
+
 /// If any action was blocked, render the deterministic report.
 pub(super) fn blocked_report(trace: &[ToolOutcome]) -> Option<String> {
     // A no with a reason does not end the turn: the model was told why.
     if trace
         .iter()
-        .any(|t| t.status.is_blocked() && !t.redirects())
+        .any(|t| t.status.is_blocked() && !t.redirects() && !is_fact_not_kept(t))
     {
         Some(render_blocked_report(trace))
     } else {

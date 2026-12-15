@@ -210,8 +210,10 @@ pub(super) struct TurnRecorder<'c> {
     pub(super) web_approved: std::sync::Mutex<Vec<Concern>>,
     /// Every address in what the model was shown this turn.
     pub(super) shown_urls: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    /// The owner's local-only facts, when this turn's prompt could hold them.
-    pub(super) local_facts: std::sync::Mutex<Vec<crate::memory::Fact>>,
+    /// The owner's facts when the model was first asked.
+    pub(super) facts: std::sync::Mutex<Vec<crate::memory::Fact>>,
+    /// Whether the last reply came from a remote provider.
+    pub(super) last_remote: std::sync::atomic::AtomicBool,
     /// Whether any request of this turn went to a remote provider.
     pub(super) remote: std::sync::atomic::AtomicBool,
     /// The model and provider that answered, for the footer: with a local
@@ -254,7 +256,8 @@ impl<'c> TurnRecorder<'c> {
             approved: Default::default(),
             web_approved: Default::default(),
             shown_urls: Default::default(),
-            local_facts: Default::default(),
+            facts: Default::default(),
+            last_remote: Default::default(),
             remote: Default::default(),
             used: Default::default(),
             withheld: Default::default(),
@@ -327,6 +330,8 @@ impl<'c> TurnRecorder<'c> {
 impl TurnRecorder<'_> {
     pub(super) fn used(&self, model: &ModelConfig, provider: &str, remote: bool) {
         *self.used.lock().unwrap() = Some((model.default_model.clone(), provider.to_string()));
+        self.last_remote
+            .store(remote, std::sync::atomic::Ordering::Relaxed);
         if remote {
             self.remote
                 .store(true, std::sync::atomic::Ordering::Relaxed);

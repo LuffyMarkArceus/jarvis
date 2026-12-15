@@ -14,7 +14,7 @@ of the old roadmap is listed in ROADMAP.md under "Not in 1.0".
 | | |
 | --- | --- |
 | Code | Rust workspace (`core`, `cli`, `tui`, `common`) + Python MCP sidecars: about 22.8k lines of production Rust and 17.9k of tests, 2.0k of Python. Counted from the files in git, blank and comment lines left out: `.rs` under the four crates, where tests are `tests/`, `tests.rs` and everything after a file's first `#[cfg(test)]`; every tracked `.py`. Earlier counts used an unrecorded method (21.6k / 16.8k / 2.3k on 2026-12-08; this method gives 20.9k / 15.5k for that commit) |
-| Tests | 922 (`cargo test --workspace`), CI on every push, with real bubblewrap |
+| Tests | 930 (`cargo test --workspace`), CI on every push, with real bubblewrap |
 | Evals | a retrieval eval (`jarvis eval recall`, 36 queries: hybrid recall 78.6% hit, 41% pollution against keyword's 71% and 67%) and 66 cases (`jarvis eval`); qwen2.5:3b 89.4% (59/66) at ccc4556 with recall by meaning; llama3.2:1b 85.6% and nemotron-3-ultra 96.7% at e0aed78 ([BASELINES](../evals/BASELINES.md)); findings in [docs/findings](findings/) |
 | Models | local: Ollama (qwen2.5:3b by default and for verification, llama3.2:1b for development); remote: OpenRouter free tier (nemotron-3-ultra) |
 | Lessons | 29 entries in the [learning log](learning/README.md) |
@@ -53,8 +53,11 @@ The order they will be done in is in the roadmap.
 
 * qwen2.5:3b proposes about three in four plain facts (9 of 12, BASELINES
   2026-12-14). For some it misses it says "I've noted this" and stores nothing.
-* The check on answers that repeat a local-only fact matches words, so a
-  paraphrase is not caught.
+* The check on answers that repeat a local-only fact matches words: not a
+  paraphrase, a fact of only everyday words ("prefers short answers"), a
+  two-letter name, a name that is also a common word ("Will"), or a script
+  without spaces. Over 4,682 recorded local answers, eight typical facts
+  matched 0.3% between them.
 * An empty fact gets a card and fails only after the yes; a fact with
   newlines breaks the list in the prompt; repeating a stored fact stores a
   duplicate.

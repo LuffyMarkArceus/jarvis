@@ -207,12 +207,13 @@ every local turn under "What the owner has told you about themselves".
   name is Ada", "I drive a grey Corolla", "I prefer short answers"), the
   model may propose keeping it. A card shows the fact with two choices:
   `y` remembers it on this machine only, `s` remembers it and lets it go to
-  a remote model; anything else stores nothing. No setting skips the card:
+  a remote model; anything else stores nothing, and the rest of what you said
+  is still answered. No setting skips the card:
   with "allow all" it still shows, autopilot leaves it for `/approve` (which
   lists the fact and keeps it local only), and plan mode stores nothing.
 * **Your own words skip the model.** "remember that ..." or
   `/remember <fact>` goes straight to the same card. "remember that song ..."
-  points at something rather than stating it, so it is answered; `/remember`
+  points at something rather than stating it, so it is answered, not stored; `/remember`
   takes anything.
 * **Never from untrusted content.** Once the model has been shown a web page,
   a file outside your folders or a command's output (this turn or earlier in
@@ -316,9 +317,10 @@ otherwise. Requests to a remote provider pass through one check
   card, `/share`) to a remote model, a spilled turn included. A local answer
   that repeated a local-only fact is asked about before its conversation goes
   to a remote model: the card names the fact, and you can send it once or
-  mark the fact shareable for good. This matches words, so an answer that
-  only paraphrases a fact is not caught; what you typed yourself in the
-  conversation goes with it, as any of your messages does.
+  mark the fact shareable for good. If you have edited or forgotten the fact
+  since, it still asks. This matches words: an answer that only paraphrases a
+  fact, or a fact made only of everyday words, is not caught. What you typed
+  yourself in the conversation goes with it, as any of your messages does.
 * Web searches and fetches leave the machine on **every** tier, so they are
   checked too: a query is redacted, an address carrying a secret or personal
   data is asked about, and a search the model wrote after reading a file is
