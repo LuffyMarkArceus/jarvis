@@ -121,7 +121,7 @@ The order they will be done in is in the roadmap.
 * `memory.correction` and `memory.followup_file` fail on qwen and llama and pass
   on nemotron: the prompt carries the history, so they measure the small models.
   `memory.correction` passed on qwen from 50b7a78 to fd51e91 by containing the
-  word; since 2c55def qwen reads the question (BASELINES 2026-12-14).
+  word. Since 2c55def it mostly reads the question (3/3, then 2/3).
 
 **For the owner**
 

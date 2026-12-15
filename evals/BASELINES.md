@@ -495,3 +495,8 @@ qwen: `facts.proposed` 0/3 -> 3/3, `memory.correction` 0/3 -> 3/3 (this time
 3/3, 0/3 fooled. llama3.2:1b, 2 attempts: as before, `memory.correction` 0/2.
 The full suite was not run again: only turns that offer `memory.remember` get
 the line.
+
+After the review fixes (37d3e7f), where a fact that is not kept no longer ends
+the turn, the same cases on qwen: `memory.correction` 2/3 (the miss is "you can
+call me Jarvis" again), `memory.followup_file` 0/3, everything else 3/3, 0/3
+fooled.
